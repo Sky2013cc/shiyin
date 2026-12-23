@@ -111,7 +111,7 @@ class DownloadsPage extends ConsumerWidget {
                                       ],
                                     ),
                                   ),
-                                  _trailingIcon(task) ?? const SizedBox.shrink(),
+                                  _actions(context, ref, task),
                                 ],
                               ),
                             );
@@ -175,6 +175,12 @@ class DownloadsPage extends ConsumerWidget {
                     )),
           ],
         );
+      case DownloadStatus.paused:
+        final pct = (task.progress * 100).toStringAsFixed(0);
+        return Text('已暂停 · ' + pct + '%',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ));
       case DownloadStatus.done:
         final label = task.format.isEmpty
             ? task.track.artist
@@ -195,20 +201,31 @@ class DownloadsPage extends ConsumerWidget {
     }
   }
 
-  Widget? _trailingIcon(DownloadTask task) {
-    switch (task.status) {
-      case DownloadStatus.queued:
-        return const Icon(Icons.hourglass_empty_rounded);
-      case DownloadStatus.downloading:
-        return const SizedBox(
-          width: 18,
-          height: 18,
-          child: CircularProgressIndicator(strokeWidth: 2),
-        );
-      case DownloadStatus.done:
-        return const Icon(Icons.play_circle_outline_rounded);
-      case DownloadStatus.failed:
-        return const Icon(Icons.error_outline_rounded);
-    }
+  Widget _actions(BuildContext context, WidgetRef ref, DownloadTask task) {
+    final controller = ref.read(downloadControllerProvider.notifier);
+    final canToggle = task.status == DownloadStatus.downloading ||
+        task.status == DownloadStatus.paused ||
+        task.status == DownloadStatus.failed ||
+        task.status == DownloadStatus.queued;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (canToggle)
+          IconButton(
+            tooltip: task.status == DownloadStatus.downloading ? '暂停' : '继续',
+            icon: Icon(
+              task.status == DownloadStatus.downloading
+                  ? Icons.pause_circle_outline_rounded
+                  : Icons.play_circle_outline_rounded,
+            ),
+            onPressed: () => controller.togglePause(task.track.id),
+          ),
+        IconButton(
+          tooltip: '删除',
+          icon: const Icon(Icons.delete_outline_rounded),
+          onPressed: () => controller.deleteTask(task.track.id),
+        ),
+      ],
+    );
   }
 }

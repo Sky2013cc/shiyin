@@ -6,7 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/models/track.dart';
 import '../../core/source/source_api.dart';
 
-enum DownloadStatus { queued, downloading, done, failed }
+enum DownloadStatus { queued, downloading, paused, done, failed }
 
 class DownloadTask {
   final Track track;
@@ -64,6 +64,8 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
 
   Directory? _dir;
   bool _running = false;
+  final Set<String> _paused = <String>{};
+  final Set<String> _canceled = <String>{};
 
   Future<void> init() async {
     try {
@@ -110,7 +112,7 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
       return;
     }
     state = [
-      ...state.where((t) => !(t.track.id == track.id && t.status == DownloadStatus.failed)),
+      ...state.where((t) => !(t.track.id == track.id && (t.status == DownloadStatus.failed || t.status == DownloadStatus.paused))),
       DownloadTask(
         track: track,
         status: DownloadStatus.queued,
@@ -120,6 +122,46 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
       ),
     ];
     _processQueue();
+  }
+
+  Future<void> togglePause(String trackId) async {
+    final index = state.indexWhere((t) => t.track.id == trackId);
+    if (index < 0) return;
+    final task = state[index];
+    if (task.status == DownloadStatus.downloading) {
+      _paused.add(trackId);
+      return;
+    }
+    if (task.status == DownloadStatus.paused ||
+        task.status == DownloadStatus.failed ||
+        task.status == DownloadStatus.queued) {
+      _paused.remove(trackId);
+      _canceled.remove(trackId);
+      _replace(trackId, task.copyWith(status: DownloadStatus.queued, clearError: true));
+      _processQueue();
+    }
+  }
+
+  Future<void> deleteTask(String trackId) async {
+    final idx = state.indexWhere((t) => t.track.id == trackId);
+    final task = idx >= 0 ? state[idx] : null;
+    _paused.remove(trackId);
+    _canceled.add(trackId);
+    if (mounted) {
+      state = [for (final t in state) if (t.track.id != trackId) t];
+    }
+    try {
+      final dir = _dir;
+      if (dir != null && task != null) {
+        final safeName = trackId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+        for (final entity in dir.listSync()) {
+          if (entity is File && entity.path.contains(safeName)) {
+            await entity.delete();
+          }
+        }
+      }
+      await _saveIndex();
+    } catch (_) {}
   }
 
   Future<void> _processQueue() async {
@@ -139,6 +181,8 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
   Future<void> _runTask(int index) async {
     final task = state[index];
     final track = task.track;
+    _canceled.remove(track.id);
+    _paused.remove(track.id);
     _replace(track.id, task.copyWith(status: DownloadStatus.downloading, clearError: true));
     try {
       final stream = await _source.resolveStream(track);
@@ -177,6 +221,24 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
       var received = startOffset;
       var lastUpdate = DateTime.now();
       await for (final chunk in body.stream) {
+        if (_canceled.contains(track.id)) {
+          await sink.close();
+          throw const _DownloadCanceled();
+        }
+        if (_paused.contains(track.id)) {
+          await sink.flush();
+          await sink.close();
+          _replace(
+            track.id,
+            task.copyWith(
+              status: DownloadStatus.paused,
+              receivedBytes: received,
+              totalBytes: total,
+              progress: total > 0 ? (received / total).clamp(0.0, 1.0) : 0,
+            ),
+          );
+          return;
+        }
         sink.add(chunk);
         received += chunk.length;
         final now = DateTime.now();
@@ -210,7 +272,10 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
         ),
       );
       await _saveIndex();
+    } on _DownloadCanceled {
+      return;
     } catch (error) {
+      if (_canceled.contains(track.id)) return;
       _replace(
         track.id,
         task.copyWith(status: DownloadStatus.failed, error: error.toString()),
@@ -239,6 +304,10 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
     await tmp.writeAsString(jsonEncode(payload));
     await tmp.rename('${dir.path}/index.json');
   }
+}
+
+class _DownloadCanceled implements Exception {
+  const _DownloadCanceled();
 }
 
 class BilibiliDownloadException implements Exception {

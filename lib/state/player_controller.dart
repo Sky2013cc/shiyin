@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
+import '../core/models/stream_info.dart';
 import '../core/models/track.dart';
 import '../core/source/source_api.dart';
+import '../features/effects/effects_controller.dart';
 import 'audio_handler.dart';
 import 'providers.dart';
 
@@ -19,6 +23,8 @@ class PlayerState {
   final bool shuffle;
   final String? error;
   final String qualityLabel;
+  final double speed;
+  final DateTime? sleepAt;
 
   const PlayerState({
     this.queue = const [],
@@ -31,6 +37,8 @@ class PlayerState {
     this.shuffle = false,
     this.error,
     this.qualityLabel = '',
+    this.speed = 1.0,
+    this.sleepAt,
   });
 
   Track? get currentTrack {
@@ -50,6 +58,9 @@ class PlayerState {
     String? error,
     bool clearError = false,
     String? qualityLabel,
+    double? speed,
+    DateTime? sleepAt,
+    bool clearSleep = false,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -62,13 +73,15 @@ class PlayerState {
       shuffle: shuffle ?? this.shuffle,
       error: clearError ? null : (error ?? this.error),
       qualityLabel: qualityLabel ?? this.qualityLabel,
+      speed: speed ?? this.speed,
+      sleepAt: clearSleep ? null : (sleepAt ?? this.sleepAt),
     );
   }
 }
 
 class PlayerController extends StateNotifier<PlayerState>
     implements PlayerCommandTarget {
-  PlayerController(this._source) : super(const PlayerState()) {
+  PlayerController(this._source, {this.onTrackPlayed}) : super(const PlayerState()) {
     _player = Player();
     _player.stream.playing.listen((playing) {
       if (!mounted) return;
@@ -88,18 +101,53 @@ class PlayerController extends StateNotifier<PlayerState>
     _player.stream.completed.listen((done) {
       if (done && mounted) _onCompleted();
     });
-    _player.stream.error.listen((message) {
-      if (mounted && message.isNotEmpty) {
-        state = state.copyWith(loading: false, error: message);
-      }
-    });
+    _player.stream.error.listen(_handleStreamError);
     try {
       PlayerAudioService.handler.attachTarget(this);
     } catch (_) {}
+    _applyEffect(AfFilterBus.current);
+    _initAudioSession();
+  }
+
+  Future<void> _initAudioSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.configure(const AudioSessionConfiguration.music());
+      session.interruptionEventStream.listen((event) {
+        if (event.begin) {
+          _resumeAfterInterruption = state.playing;
+          if (state.playing) pause();
+        } else {
+          if (_resumeAfterInterruption) play();
+          _resumeAfterInterruption = false;
+        }
+      });
+      session.becomingNoisyEventStream.listen((_) {
+        if (state.playing) pause();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _handleStreamError(String message) async {
+    if (!mounted || message.isEmpty) return;
+    final stream = _currentStream;
+    if (stream != null && _backupIndex < stream.backupUrls.length) {
+      final url = stream.backupUrls[_backupIndex++];
+      try {
+        await _player.open(Media(url, httpHeaders: stream.headers), play: true);
+        return;
+      } catch (_) {}
+    }
+    state = state.copyWith(loading: false, error: message);
   }
 
   final MusicSource _source;
+  final void Function(Track track)? onTrackPlayed;
   late final Player _player;
+  Timer? _sleepTimer;
+  StreamInfo? _currentStream;
+  int _backupIndex = 0;
+  bool _resumeAfterInterruption = false;
 
   Future<void> playTracks(List<Track> tracks, int startIndex) async {
     if (tracks.isEmpty) return;
@@ -130,6 +178,8 @@ class PlayerController extends StateNotifier<PlayerState>
 
   Future<void> _playIndex(int index) async {
     final track = state.queue[index];
+    _currentStream = null;
+    _backupIndex = 0;
     state = state.copyWith(
       index: index,
       loading: true,
@@ -146,11 +196,14 @@ class PlayerController extends StateNotifier<PlayerState>
         if (mounted) state = state.copyWith(loading: false, qualityLabel: '本地文件');
       } else {
         final stream = await _source.resolveStream(track);
+        _currentStream = stream;
         await _player.open(Media(stream.url, httpHeaders: stream.headers), play: true);
         if (mounted) {
           state = state.copyWith(loading: false, qualityLabel: stream.qualityLabel);
         }
       }
+      onTrackPlayed?.call(track);
+      await _applyEffect(AfFilterBus.current);
       if (mounted) {
         _syncHandler();
       }
@@ -162,10 +215,53 @@ class PlayerController extends StateNotifier<PlayerState>
     }
   }
 
+  Future<void> applyEffectFilter(String filter) async {
+    await _applyEffect(filter);
+  }
+
+  Future<void> _applyEffect(String filter) async {
+    try {
+      final platform = _player.platform;
+      if (platform is NativePlayer) {
+        await platform.setProperty('af', filter);
+      }
+    } catch (_) {}
+  }
+
   Future<void> reloadCurrent() async {
-    if (state.index >= 0 && state.index < state.queue.length) {
-      await _playIndex(state.index);
+    if (state.index < 0 || state.index >= state.queue.length) return;
+    final wasPlaying = state.playing;
+    final position = state.position;
+    await _playIndex(state.index);
+    if (position.inSeconds > 2) {
+      await _player.seek(position);
     }
+    if (!wasPlaying) {
+      await _player.pause();
+    }
+  }
+
+  Future<void> cycleSpeed() async {
+    const speeds = [1.0, 1.25, 1.5, 1.75, 2.0, 0.75];
+    final idx = speeds.indexOf(state.speed);
+    final next = speeds[(idx + 1) % speeds.length];
+    try {
+      await _player.setRate(next);
+    } catch (_) {}
+    if (mounted) state = state.copyWith(speed: next);
+  }
+
+  void setSleepTimer(Duration? duration) {
+    _sleepTimer?.cancel();
+    if (duration == null) {
+      if (mounted) state = state.copyWith(clearSleep: true);
+      return;
+    }
+    if (mounted) state = state.copyWith(sleepAt: DateTime.now().add(duration));
+    _sleepTimer = Timer(duration, () async {
+      await pause();
+      if (mounted) state = state.copyWith(clearSleep: true);
+    });
   }
 
   @override
@@ -287,6 +383,7 @@ class PlayerController extends StateNotifier<PlayerState>
 
   @override
   void dispose() {
+    _sleepTimer?.cancel();
     try {
       PlayerAudioService.handler.detachTarget(this);
     } catch (_) {}
@@ -297,5 +394,15 @@ class PlayerController extends StateNotifier<PlayerState>
 
 final playerControllerProvider =
     StateNotifierProvider<PlayerController, PlayerState>((ref) {
-  return PlayerController(ref.read(primarySourceProvider));
+  return PlayerController(
+    ref.read(primarySourceProvider),
+    onTrackPlayed: (track) {
+      final effects = ref.read(effectsControllerProvider);
+      if (effects.isAi && effects.aiTuning?.trackId != track.id) {
+        // AI 调音针对单曲，切歌后自动关闭
+        ref.read(effectsControllerProvider.notifier).selectPreset('off');
+      }
+      ref.read(historyControllerProvider.notifier).add(track);
+    },
+  );
 });

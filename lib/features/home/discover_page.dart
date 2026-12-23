@@ -5,6 +5,7 @@ import '../../core/source/source_api.dart';
 import '../../state/player_controller.dart';
 import '../../state/providers.dart';
 import '../../ui/glass.dart';
+import '../ai/mood_dj_page.dart';
 
 class DiscoverPage extends ConsumerStatefulWidget {
   const DiscoverPage({super.key});
@@ -73,7 +74,47 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 14),
+                Glass(
+                  borderRadius: 26,
+                  padding: const EdgeInsets.all(16),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const MoodDjPage()),
+                    );
+                  },
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(18),
+                          color: scheme.primaryContainer,
+                        ),
+                        child: Icon(Icons.mood_rounded, color: scheme.onPrimaryContainer),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('情绪音乐师', style: TextStyle(fontWeight: FontWeight.w800)),
+                            const SizedBox(height: 2),
+                            Text(
+                              '按此刻的心情，AI 从 B 站音乐里为你挑一组歌',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
                 if (snapshot.connectionState == ConnectionState.waiting)
                   const Padding(
                     padding: EdgeInsets.only(top: 120),

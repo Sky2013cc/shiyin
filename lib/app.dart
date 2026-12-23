@@ -6,22 +6,25 @@ import 'features/library/library_page.dart';
 import 'features/player/player_page.dart';
 import 'features/search/search_page.dart';
 import 'state/player_controller.dart';
+import 'state/providers.dart';
 import 'ui/ambient_background.dart';
 import 'ui/glass.dart';
 import 'ui/glass_nav_bar.dart';
 import 'ui/theme.dart';
 
-class ShiyinApp extends StatelessWidget {
+class ShiyinApp extends ConsumerWidget {
   const ShiyinApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final themeSettings = ref.watch(themeControllerProvider);
+    final seed = Color(themeSettings.seedValue);
     return MaterialApp(
       title: '拾音',
       debugShowCheckedModeBanner: false,
-      theme: ShiyinTheme.light(),
-      darkTheme: ShiyinTheme.dark(),
-      themeMode: ThemeMode.system,
+      theme: ShiyinTheme.light(seed),
+      darkTheme: ShiyinTheme.dark(seed),
+      themeMode: themeSettings.mode,
       home: const HomeShell(),
     );
   }

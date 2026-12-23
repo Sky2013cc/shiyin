@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/source/source_api.dart';
 import '../../state/providers.dart';
-import '../../state/session_controller.dart';
 import '../../ui/glass.dart';
 import '../auth/login_page.dart';
 import '../downloads/downloads_page.dart';
+import '../effects/effects_page.dart';
+import '../history/recent_tracks_page.dart';
+import '../settings/settings_page.dart';
 import 'favorite_tracks_page.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
@@ -42,8 +44,75 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 180),
         children: [
-          Text('我的', style: Theme.of(context).textTheme.headlineLarge),
+          Row(
+            children: [
+              Expanded(
+                child: Text('我的', style: Theme.of(context).textTheme.headlineLarge),
+              ),
+              Glass(
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const EffectsPage()),
+                  );
+                },
+                child: const Icon(Icons.tune_rounded, size: 22),
+              ),
+              const SizedBox(width: 8),
+              Glass(
+                width: 44,
+                height: 44,
+                borderRadius: 22,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+                  );
+                },
+                child: const Icon(Icons.settings_rounded, size: 22),
+              ),
+            ],
+          ),
           const SizedBox(height: 16),
+          Glass(
+            borderRadius: 24,
+            padding: const EdgeInsets.all(14),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const RecentTracksPage()),
+              );
+            },
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(16),
+                    color: scheme.tertiaryContainer,
+                  ),
+                  child: Icon(Icons.history_rounded, color: scheme.onTertiaryContainer),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('最近播放', style: TextStyle(fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 2),
+                      Text('自动记录最近听过的歌',
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              )),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
           if (!session.isLoggedIn)
             Glass(
               padding: const EdgeInsets.all(24),

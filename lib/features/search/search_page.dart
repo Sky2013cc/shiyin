@@ -14,16 +14,59 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _controller = TextEditingController();
-  Future<List<Track>>? _future;
+  final List<Track> _tracks = [];
+  bool _loading = false;
+  bool _loadingMore = false;
+  bool _hasMore = false;
+  int _page = 1;
   String _lastQuery = '';
+  String? _error;
 
-  void _search([String? value]) {
+  Future<void> _search([String? value]) async {
     final query = (value ?? _controller.text).trim();
     if (query.isEmpty) return;
     _lastQuery = query;
+    ref.read(searchHistoryControllerProvider.notifier).add(query);
     setState(() {
-      _future = ref.read(biliSourceProvider).search(query);
+      _loading = true;
+      _error = null;
+      _tracks.clear();
+      _page = 1;
+      _hasMore = false;
     });
+    try {
+      final result = await ref.read(biliSourceProvider).search(query, page: 1);
+      if (!mounted) return;
+      setState(() {
+        _tracks.addAll(result);
+        _hasMore = result.length >= 20;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    setState(() => _loadingMore = true);
+    try {
+      final next = _page + 1;
+      final result = await ref.read(biliSourceProvider).search(_lastQuery, page: next);
+      if (!mounted) return;
+      setState(() {
+        _page = next;
+        _tracks.addAll(result);
+        _hasMore = result.length >= 20;
+        _loadingMore = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
   }
 
   @override
@@ -82,83 +125,101 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ),
             ),
           ),
-          Expanded(
-            child: _future == null
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.travel_explore_rounded, size: 56, color: scheme.onSurfaceVariant),
-                        const SizedBox(height: 10),
-                        Text('输入关键词开始找歌', style: TextStyle(color: scheme.onSurfaceVariant)),
-                      ],
-                    ),
-                  )
-                : FutureBuilder<List<Track>>(
-                    future: _future,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      if (snapshot.hasError) {
-                        return Center(child: Text('搜索失败：${snapshot.error}'));
-                      }
-                      final tracks = snapshot.data ?? const <Track>[];
-                      if (tracks.isEmpty) {
-                        return Center(child: Text('没有找到「$_lastQuery」'));
-                      }
-                      return ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 180),
-                        itemCount: tracks.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
-                        itemBuilder: (context, index) {
-                          final track = tracks[index];
-                          return Glass(
-                            borderRadius: 24,
-                            padding: const EdgeInsets.all(10),
-                            onTap: () {
-                              ref
-                                  .read(playerControllerProvider.notifier)
-                                  .playTracks(tracks, index);
-                            },
-                            child: Row(
-                              children: [
-                                _Cover(url: track.coverUrl, size: 52),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                                      const SizedBox(height: 4),
-                                      Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                                color: scheme.onSurfaceVariant,
-                                              )),
-                                    ],
-                                  ),
-                                ),
-                                if (track.duration != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(left: 8, right: 6),
-                                    child: Text(
-                                      _fmtDuration(track.duration!),
-                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
-          ),
+          Expanded(child: _buildBody(context, scheme)),
         ],
       ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, ColorScheme scheme) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('搜索失败：$_error', textAlign: TextAlign.center),
+              const SizedBox(height: 10),
+              FilledButton(onPressed: _search, child: const Text('重试')),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_lastQuery.isEmpty) {
+      return _SearchHistoryView(
+        onTap: (value) {
+          _controller.text = value;
+          _search(value);
+        },
+      );
+    }
+    if (_tracks.isEmpty) {
+      return Center(child: Text('没有找到「$_lastQuery」'));
+    }
+    final count = _tracks.length + (_hasMore ? 1 : 0);
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 180),
+      itemCount: count,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        if (index >= _tracks.length) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: _loadingMore
+                  ? const CircularProgressIndicator()
+                  : TextButton(onPressed: _loadMore, child: const Text('加载更多')),
+            ),
+          );
+        }
+        final track = _tracks[index];
+        return Glass(
+          borderRadius: 24,
+          padding: const EdgeInsets.all(10),
+          onTap: () {
+            ref.read(playerControllerProvider.notifier).playTracks(_tracks, index);
+          },
+          child: Row(
+            children: [
+              _Cover(url: track.coverUrl, size: 52),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text(track.artist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            )),
+                  ],
+                ),
+              ),
+              if (track.duration != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, right: 6),
+                  child: Text(
+                    _fmtDuration(track.duration!),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -195,6 +256,59 @@ class _Cover extends StatelessWidget {
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => fallback,
       ),
+    );
+  }
+}
+
+class _SearchHistoryView extends ConsumerWidget {
+  const _SearchHistoryView({required this.onTap});
+  final ValueChanged<String> onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final history = ref.watch(searchHistoryControllerProvider);
+    final scheme = Theme.of(context).colorScheme;
+    if (history.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.travel_explore_rounded, size: 56, color: scheme.onSurfaceVariant),
+            const SizedBox(height: 10),
+            Text('输入关键词开始找歌', style: TextStyle(color: scheme.onSurfaceVariant)),
+          ],
+        ),
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 180),
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('搜索历史', style: Theme.of(context).textTheme.titleMedium)),
+            TextButton(
+              onPressed: () => ref.read(searchHistoryControllerProvider.notifier).clear(),
+              child: const Text('清空'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final item in history)
+              GestureDetector(
+                onTap: () => onTap(item),
+                child: Glass(
+                  borderRadius: 18,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  child: Text(item, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

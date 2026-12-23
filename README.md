@@ -14,6 +14,9 @@
 - 收藏夹同步：收藏夹列表、分P 拆曲
 - 离线下载：下载队列、断点续传、我的下载离线播放
 - 歌词：B 站字幕（含 AI 字幕）优先，缺失时回退到 LRCLIB；逐行高亮与自动滚动
+- AI 调音大师：把当前歌曲交给 notrack-c 大模型，生成调音关键词、听感描述与 10 段均衡器/声场参数，实时生效（仅对当前歌曲生效）
+- 情绪音乐师：选择一个心情或补充一句话，AI 从 B 站音乐搜索结果里挑选 8~12 首并生成歌单，可一键播放
+- AI 服务使用门槛：首次使用任何 AI 功能前必须滑动阅读全部使用要求并同意，随后向服务器注册本机专用密钥，密钥保存在系统安全存储中；使用要求禁止反代、违法使用、滥用等（详见 设置 → AI 服务）
 - 图标：Q 版伊蕾娜抱网易云图标（`assets/icon`）
 - UI：Android 17 / Neural Expressive 风格（毛玻璃、渐变光晕粒子背景、悬浮胶囊导航、迷你播放器）
 - Pad 适配：宽屏自动切侧边导航栏 + 播放页左右分栏
@@ -28,6 +31,17 @@
 
 后续要加本地音源、WebDAV 或其它平台，只需新增一个 `source-xxx` 实现并注册到 Registry。
 
+## AI 服务（notrack-c）
+
+- 入口：播放页「AI调音」、音效页「AI 调音大师」、发现页「情绪音乐师」、设置页「AI 服务」。
+- 统一网关 `lib/ai/ai_service.dart`：所有 AI 功能都必须经过 `ensureAiReady()`（`lib/features/ai/ai_gate.dart`）。
+  1. 拉取服务器使用要求：`GET https://notrack.yuzucloud.xyz/v1/ai/usage-terms`
+  2. 首次（或条款版本更新时）展示全文，必须滑动到底部才能勾选同意
+  3. 同意后调用 `POST /v1/ai/keys/register` 注册本机专用密钥
+  4. 密钥存入 `flutter_secure_storage`，条款版本存本地；之后的对话请求带 `Authorization: Bearer <key>` 调用 `/v1/chat/completions`（模型 `notrack-c`）
+- 使用要求核心：禁止反代/二次转发/搭建公共镜像；禁止违法与侵权内容；禁止批量注册、绕过限流、攻击滥用；禁止转售/公开密钥或商用；请勿输入敏感个人信息。全文以服务器返回为准。
+- 以后新增任何 AI 能力都必须复用这套「先阅读条款、再注册密钥、本地安全存储」的流程，不得绕开网关直接发请求。
+
 ## 构建
 
 本地需要 Flutter SDK。本仓库的 Android 平台文件由 CI 生成：
@@ -39,6 +53,7 @@ flutter build apk --release --split-per-abi
 ```
 
 推送到 `main` 或手动触发 GitHub Actions `Android` workflow 会自动构建 APK 并上传 artifact。
+打 `v*` 标签（如 `v0.5.0`）时，workflow 会把构建出的 APK 自动发布到 GitHub Release。
 
 ## 致谢与许可
 

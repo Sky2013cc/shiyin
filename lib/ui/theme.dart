@@ -4,11 +4,11 @@ import 'package:flutter/material.dart';
 class ShiyinTheme {
   ShiyinTheme._();
 
-  static ThemeData light() =>
-      _build(ColorScheme.fromSeed(seedColor: const Color(0xFF6C5CE7), brightness: Brightness.light));
+  static ThemeData light([Color seed = const Color(0xFF6C5CE7)]) =>
+      _build(ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.light));
 
-  static ThemeData dark() =>
-      _build(ColorScheme.fromSeed(seedColor: const Color(0xFF8D7BFF), brightness: Brightness.dark));
+  static ThemeData dark([Color seed = const Color(0xFF6C5CE7)]) =>
+      _build(ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark));
 
   static ThemeData _build(ColorScheme scheme) {
     final base = ThemeData(

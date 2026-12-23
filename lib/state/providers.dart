@@ -1,15 +1,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../ai/ai_service.dart';
+import '../ai/ai_tuning_service.dart';
 import '../core/lyrics/lyrics_provider.dart';
 import '../core/source/source_api.dart';
 import '../core/source/source_registry.dart';
+import '../core/models/track.dart';
+import '../features/ai/mood_dj_service.dart';
 import '../features/downloads/download_controller.dart';
+import '../features/effects/effects_controller.dart';
 import '../lyrics/bili_lyrics_provider.dart';
 import '../lyrics/lrclib_provider.dart';
 import '../source/bilibili/bili_auth.dart';
 import '../source/bilibili/bili_client.dart';
 import '../source/bilibili/bili_session.dart';
 import '../source/bilibili/bili_source.dart';
+import 'history_controller.dart';
 import 'session_controller.dart';
+import 'theme_controller.dart';
 import 'settings_controller.dart';
 
 final biliClientProvider = Provider<BiliClient>((ref) => BiliClient());
@@ -58,4 +65,49 @@ final settingsControllerProvider =
   final controller = SettingsController(ref.read(biliSourceProvider));
   controller.restore();
   return controller;
+});
+
+final effectsControllerProvider =
+    StateNotifierProvider<EffectsController, EffectsState>((ref) {
+  final controller = EffectsController();
+  controller.restore();
+  return controller;
+});
+
+final historyControllerProvider =
+    StateNotifierProvider<HistoryController, List<Track>>((ref) {
+  final controller = HistoryController();
+  controller.restore();
+  return controller;
+});
+
+final searchHistoryControllerProvider =
+    StateNotifierProvider<SearchHistoryController, List<String>>((ref) {
+  final controller = SearchHistoryController();
+  controller.restore();
+  return controller;
+});
+
+final themeControllerProvider =
+    StateNotifierProvider<ThemeController, ThemeSettings>((ref) {
+  final controller = ThemeController();
+  controller.restore();
+  return controller;
+});
+
+final aiServiceProvider = Provider<AiService>((ref) {
+  final service = AiService();
+  service.restore();
+  return service;
+});
+
+final aiTuningServiceProvider = Provider<AiTuningService>((ref) {
+  return AiTuningService(ref.read(aiServiceProvider));
+});
+
+final moodDjServiceProvider = Provider<MoodDjService>((ref) {
+  return MoodDjService(
+    ref.read(aiServiceProvider),
+    ref.read(primarySourceProvider),
+  );
 });

@@ -15,8 +15,9 @@ class LyricsService {
 
   List<LyricsProvider> get providers => List.unmodifiable(_providers);
 
-  Future<Lyric?> fetchLyrics(Track track) async {
+  Future<Lyric?> fetchLyrics(Track track, {String? providerId}) async {
     for (final provider in _providers) {
+      if (providerId != null && provider.id != providerId) continue;
       try {
         final lyric = await provider.fetch(track);
         if (lyric != null && !lyric.isEmpty) return lyric;
