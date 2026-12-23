@@ -90,7 +90,6 @@ class Track {
         pageTitle: json['pageTitle'] as String?,
         localPath: json['localPath'] as String?,
       );
-  }
 
   String get lyricTitle {
     if (pageTitle != null && pageTitle!.trim().isNotEmpty) {
