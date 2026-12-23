@@ -176,7 +176,10 @@ class DownloadsPage extends ConsumerWidget {
           ],
         );
       case DownloadStatus.done:
-        return Text(task.track.artist,
+        final label = task.format.isEmpty
+            ? task.track.artist
+            : '${task.track.artist} · ${task.format}';
+        return Text(label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(

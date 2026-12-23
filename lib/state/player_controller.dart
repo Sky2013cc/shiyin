@@ -18,6 +18,7 @@ class PlayerState {
   final LoopMode repeatMode;
   final bool shuffle;
   final String? error;
+  final String qualityLabel;
 
   const PlayerState({
     this.queue = const [],
@@ -29,6 +30,7 @@ class PlayerState {
     this.repeatMode = LoopMode.none,
     this.shuffle = false,
     this.error,
+    this.qualityLabel = '',
   });
 
   Track? get currentTrack {
@@ -47,6 +49,7 @@ class PlayerState {
     bool? shuffle,
     String? error,
     bool clearError = false,
+    String? qualityLabel,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -58,6 +61,7 @@ class PlayerState {
       repeatMode: repeatMode ?? this.repeatMode,
       shuffle: shuffle ?? this.shuffle,
       error: clearError ? null : (error ?? this.error),
+      qualityLabel: qualityLabel ?? this.qualityLabel,
     );
   }
 }
@@ -131,6 +135,7 @@ class PlayerController extends StateNotifier<PlayerState>
       loading: true,
       position: Duration.zero,
       duration: track.duration ?? Duration.zero,
+      qualityLabel: '解析中...',
       clearError: true,
     );
     _syncHandler();
@@ -138,12 +143,15 @@ class PlayerController extends StateNotifier<PlayerState>
       final localPath = track.localPath;
       if (localPath != null && File(localPath).existsSync()) {
         await _player.open(Media(localPath), play: true);
+        if (mounted) state = state.copyWith(loading: false, qualityLabel: '本地文件');
       } else {
         final stream = await _source.resolveStream(track);
         await _player.open(Media(stream.url, httpHeaders: stream.headers), play: true);
+        if (mounted) {
+          state = state.copyWith(loading: false, qualityLabel: stream.qualityLabel);
+        }
       }
       if (mounted) {
-        state = state.copyWith(loading: false);
         _syncHandler();
       }
     } catch (error) {
@@ -151,6 +159,12 @@ class PlayerController extends StateNotifier<PlayerState>
         state = state.copyWith(loading: false, error: error.toString());
         _syncHandler();
       }
+    }
+  }
+
+  Future<void> reloadCurrent() async {
+    if (state.index >= 0 && state.index < state.queue.length) {
+      await _playIndex(state.index);
     }
   }
 

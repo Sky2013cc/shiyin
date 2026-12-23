@@ -74,6 +74,13 @@ if "com.ryanheise.audioservice.AudioService" not in s:
             </intent-filter>
         </receiver>
     </application>""")
+if "supports-screens" not in s:
+    s = s.replace(
+        "<application",
+        '<supports-screens android:resizeable="true" android:smallScreens="true" android:normalScreens="true" android:largeScreens="true" android:xlargeScreens="true" android:anyDensity="true" />\n    <application',
+        1,
+    )
+s = s.replace("android:label=\"拾音\"", "android:label=\"拾音\" android:resizeableActivity=\"true\"")
 open(manifest, "w", encoding="utf-8").write(s)
 print("patched", android_dir)
 

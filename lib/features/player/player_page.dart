@@ -39,186 +39,353 @@ class PlayerPage extends ConsumerWidget {
         ),
       );
     }
+    final qualityPref = ref.watch(settingsControllerProvider);
+    final qualityLabel = state.qualityLabel.isNotEmpty
+        ? state.qualityLabel
+        : _prefLabel(qualityPref);
     final maxMs = state.duration.inMilliseconds > 0
         ? state.duration.inMilliseconds
         : (track.duration?.inMilliseconds ?? 1);
     final posMs = state.position.inMilliseconds.clamp(0, maxMs).toDouble();
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-        child: Column(
-          children: [
-            Row(
+
+    final header = Row(
+      children: [
+        Expanded(
+          child: Text('正在播放', style: Theme.of(context).textTheme.headlineMedium),
+        ),
+        Glass(
+          borderRadius: 18,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          onTap: () => _showQualitySheet(context, ref),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.graphic_eq_rounded, size: 15, color: scheme.primary),
+              const SizedBox(width: 4),
+              Text(
+                qualityLabel,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: scheme.primary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Glass(
+          width: 44,
+          height: 44,
+          borderRadius: 22,
+          onTap: () {
+            ref.read(downloadControllerProvider.notifier).downloadTrack(track);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('已加入下载队列')),
+            );
+          },
+          child: const Icon(Icons.download_for_offline_outlined, size: 22),
+        ),
+      ],
+    );
+
+    Widget cover(double size) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(36),
+          boxShadow: [
+            BoxShadow(
+              color: scheme.primary.withValues(alpha: 0.28),
+              blurRadius: 34,
+              offset: const Offset(0, 14),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(36),
+          child: track.coverUrl == null
+              ? Container(
+                  color: scheme.primaryContainer,
+                  child: Icon(Icons.music_note_rounded,
+                      size: 72, color: scheme.onPrimaryContainer),
+                )
+              : Image.network(
+                  track.coverUrl!,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    color: scheme.primaryContainer,
+                    child: Icon(Icons.music_note_rounded,
+                        size: 72, color: scheme.onPrimaryContainer),
+                  ),
+                ),
+        ),
+      );
+    }
+
+    final titleBlock = Column(
+      children: [
+        Text(track.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 4),
+        Text(track.artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                )),
+        if (state.error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(state.error!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: scheme.error, fontSize: 12)),
+          ),
+      ],
+    );
+
+    final controls = Glass(
+      borderRadius: 30,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: Column(
+        children: [
+          Slider(
+            value: posMs.toDouble(),
+            max: maxMs.toDouble(),
+            onChanged: (value) {
+              controller.seek(Duration(milliseconds: value.round()));
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Expanded(
-                  child: Text('正在播放', style: Theme.of(context).textTheme.headlineMedium),
-                ),
-                Glass(
-                  width: 44,
-                  height: 44,
-                  borderRadius: 22,
-                  onTap: () {
-                    ref.read(downloadControllerProvider.notifier).downloadTrack(track);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已加入下载队列')),
-                    );
-                  },
-                  child: const Icon(Icons.download_for_offline_outlined, size: 22),
-                ),
+                Text(_fmt(state.position),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        )),
+                Text(_fmt(Duration(milliseconds: maxMs)),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        )),
               ],
             ),
-            const SizedBox(height: 10),
-            Container(
-              width: 196,
-              height: 196,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(36),
-                boxShadow: [
-                  BoxShadow(
-                    color: scheme.primary.withValues(alpha: 0.28),
-                    blurRadius: 34,
-                    offset: const Offset(0, 14),
+          ),
+          const SizedBox(height: 2),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                icon: Icon(
+                  Icons.shuffle_rounded,
+                  color: state.shuffle ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+                onPressed: controller.toggleShuffle,
+              ),
+              IconButton(
+                iconSize: 34,
+                icon: const Icon(Icons.skip_previous_rounded),
+                onPressed: controller.previous,
+              ),
+              Container(
+                width: 62,
+                height: 62,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: scheme.primary,
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.primary.withValues(alpha: 0.35),
+                      blurRadius: 18,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: IconButton(
+                  iconSize: 36,
+                  color: scheme.onPrimary,
+                  icon: Icon(
+                    state.loading
+                        ? Icons.hourglass_top_rounded
+                        : (state.playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded),
                   ),
-                ],
+                  onPressed: state.loading ? null : controller.togglePlay,
+                ),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(36),
-                child: track.coverUrl == null
-                    ? Container(
-                        color: scheme.primaryContainer,
-                        child: Icon(Icons.music_note_rounded,
-                            size: 72, color: scheme.onPrimaryContainer),
-                      )
-                    : Image.network(
-                        track.coverUrl!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(
-                          color: scheme.primaryContainer,
-                          child: Icon(Icons.music_note_rounded,
-                              size: 72, color: scheme.onPrimaryContainer),
-                        ),
-                      ),
+              IconButton(
+                iconSize: 34,
+                icon: const Icon(Icons.skip_next_rounded),
+                onPressed: () => controller.next(),
               ),
-            ),
-            const SizedBox(height: 12),
-            Text(track.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 4),
-            Text(track.artist,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    )),
-            if (state.error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(state.error!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: scheme.error, fontSize: 12)),
+              IconButton(
+                icon: Icon(
+                  state.repeatMode == LoopMode.one
+                      ? Icons.repeat_one_rounded
+                      : Icons.repeat_rounded,
+                  color: state.repeatMode == LoopMode.none
+                      ? scheme.onSurfaceVariant
+                      : scheme.primary,
+                ),
+                onPressed: controller.cycleLoopMode,
               ),
-            const SizedBox(height: 8),
-            Glass(
-              borderRadius: 30,
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 720;
+          if (!wide) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
               child: Column(
                 children: [
-                  Slider(
-                    value: posMs.toDouble(),
-                    max: maxMs.toDouble(),
-                    onChanged: (value) {
-                      controller.seek(Duration(milliseconds: value.round()));
-                    },
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(_fmt(state.position),
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                )),
-                        Text(_fmt(Duration(milliseconds: maxMs)),
-                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                )),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  header,
+                  const SizedBox(height: 10),
+                  cover(196),
+                  const SizedBox(height: 12),
+                  titleBlock,
+                  const SizedBox(height: 8),
+                  controls,
+                  const SizedBox(height: 10),
+                  Expanded(child: LyricsView(track: track)),
+                ],
+              ),
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(28, 14, 28, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                header,
+                const SizedBox(height: 14),
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      IconButton(
-                        icon: Icon(
-                          Icons.shuffle_rounded,
-                          color: state.shuffle ? scheme.primary : scheme.onSurfaceVariant,
+                      Expanded(
+                        flex: 5,
+                        child: SingleChildScrollView(
+                          child: Column(
+                            children: [
+                              cover(260),
+                              const SizedBox(height: 16),
+                              titleBlock,
+                              const SizedBox(height: 12),
+                              controls,
+                            ],
+                          ),
                         ),
-                        onPressed: controller.toggleShuffle,
                       ),
-                      IconButton(
-                        iconSize: 34,
-                        icon: const Icon(Icons.skip_previous_rounded),
-                        onPressed: controller.previous,
-                      ),
-                      Container(
-                        width: 62,
-                        height: 62,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: scheme.primary,
-                          boxShadow: [
-                            BoxShadow(
-                              color: scheme.primary.withValues(alpha: 0.35),
-                              blurRadius: 18,
-                              offset: const Offset(0, 8),
+                      const SizedBox(width: 24),
+                      Expanded(
+                        flex: 4,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(left: 6, bottom: 8),
+                              child: Text('歌词', style: Theme.of(context).textTheme.titleLarge),
                             ),
+                            Expanded(child: LyricsView(track: track)),
                           ],
                         ),
-                        child: IconButton(
-                          iconSize: 36,
-                          color: scheme.onPrimary,
-                          icon: Icon(
-                            state.loading
-                                ? Icons.hourglass_top_rounded
-                                : (state.playing
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded),
-                          ),
-                          onPressed: state.loading ? null : controller.togglePlay,
-                        ),
-                      ),
-                      IconButton(
-                        iconSize: 34,
-                        icon: const Icon(Icons.skip_next_rounded),
-                        onPressed: () => controller.next(),
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          state.repeatMode == LoopMode.one
-                              ? Icons.repeat_one_rounded
-                              : Icons.repeat_rounded,
-                          color: state.repeatMode == LoopMode.none
-                              ? scheme.onSurfaceVariant
-                              : scheme.primary,
-                        ),
-                        onPressed: controller.cycleLoopMode,
                       ),
                     ],
                   ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  static String _prefLabel(String pref) {
+    switch (pref) {
+      case 'hires':
+        return 'Hi-Res';
+      case 'standard':
+        return '标准';
+      default:
+        return '自动';
+    }
+  }
+
+  void _showQualitySheet(BuildContext context, WidgetRef ref) {
+    final current = ref.read(settingsControllerProvider);
+    final scheme = Theme.of(context).colorScheme;
+    const options = <List<String>>[
+      ['auto', '自动（最高可用）'],
+      ['hires', 'Hi-Res / 无损优先'],
+      ['standard', '标准（非无损）'],
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Glass(
+              borderRadius: 32,
+              blur: 28,
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('播放音质', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Hi-Res 需要登录大会员账号；音源没有无损时会自动回退到最高码率',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final option in options)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        selected: current == option[0],
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                        title: Text(option[1],
+                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                        trailing: current == option[0]
+                            ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                            : null,
+                        onTap: () async {
+                          Navigator.of(sheetContext).pop();
+                          await ref
+                              .read(settingsControllerProvider.notifier)
+                              .setQuality(option[0]);
+                          await ref.read(playerControllerProvider.notifier).reloadCurrent();
+                        },
+                      ),
+                    ),
                 ],
               ),
             ),
-            const SizedBox(height: 10),
-            Expanded(child: LyricsView(track: track)),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -272,8 +439,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     final position = ref.watch(
       playerControllerProvider.select((state) => state.position),
     );
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     return Glass(
       borderRadius: 28,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

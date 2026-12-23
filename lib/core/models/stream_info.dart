@@ -6,6 +6,9 @@ class StreamInfo {
   final int qualityId;
   final String qualityLabel;
   final DateTime? expiresAt;
+  final String codecs;
+  final String mimeType;
+  final String extension;
 
   const StreamInfo({
     required this.url,
@@ -15,5 +18,8 @@ class StreamInfo {
     required this.qualityId,
     required this.qualityLabel,
     this.expiresAt,
+    this.codecs = '',
+    this.mimeType = '',
+    this.extension = '.m4a',
   });
 }

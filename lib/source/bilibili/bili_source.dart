@@ -11,12 +11,21 @@ class _AudioCandidate {
   final List<String> backups;
   final int bandwidth;
   final int qualityId;
-  const _AudioCandidate(this.url, this.backups, this.bandwidth, this.qualityId);
+  final String codecs;
+  final String mimeType;
+  const _AudioCandidate(this.url, this.backups, this.bandwidth, this.qualityId, this.codecs, this.mimeType);
+
+  bool get isLossless =>
+      qualityId == 30251 ||
+      qualityId == 30250 ||
+      codecs.toLowerCase().contains('flac') ||
+      mimeType.toLowerCase().contains('flac');
 }
 
 class BiliSource implements MusicSource {
   BiliSource(this.client);
   final BiliClient client;
+  String preferredQuality = 'auto';
 
   @override
   String get id => 'bilibili';
@@ -219,7 +228,7 @@ class BiliSource implements MusicSource {
         'cid': ids.cid,
         'fnval': 4048,
         'fnver': 0,
-        'qn': 80,
+        'qn': 127,
         'fourk': 1,
       },
       wbi: true,
@@ -234,15 +243,26 @@ class BiliSource implements MusicSource {
       throw const BiliApiException(-1, '没有可用的音频流（可能是付费/充电专属视频）');
     }
     candidates.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
-    final best = candidates.first;
+    _AudioCandidate chosen = candidates.first;
+    if (preferredQuality == 'hires') {
+      final lossless = candidates.where((c) => c.isLossless).toList();
+      if (lossless.isNotEmpty) chosen = lossless.first;
+    } else if (preferredQuality == 'standard') {
+      final normal = candidates.where((c) => !c.isLossless).toList();
+      if (normal.isNotEmpty) chosen = normal.first;
+    }
+    final ext = chosen.isLossless ? '.flac' : '.m4a';
     return StreamInfo(
-      url: best.url,
-      backupUrls: best.backups,
+      url: chosen.url,
+      backupUrls: chosen.backups,
       headers: _playbackHeaders(),
-      bandwidth: best.bandwidth,
-      qualityId: best.qualityId,
-      qualityLabel: _qualityLabel(best.qualityId),
+      bandwidth: chosen.bandwidth,
+      qualityId: chosen.qualityId,
+      qualityLabel: _qualityLabel(chosen.qualityId),
       expiresAt: DateTime.now().add(const Duration(minutes: 20)),
+      codecs: chosen.codecs,
+      mimeType: chosen.mimeType,
+      extension: ext,
     );
   }
 
@@ -280,6 +300,8 @@ class BiliSource implements MusicSource {
           backups,
           bandwidth,
           (m['id'] as num?)?.toInt() ?? 0,
+          m['codecs'] as String? ?? '',
+          (m['mimeType'] ?? m['mime_type']) as String? ?? '',
         ));
         return;
       }

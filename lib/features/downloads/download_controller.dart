@@ -16,6 +16,7 @@ class DownloadTask {
   final int totalBytes;
   final String? filePath;
   final String? error;
+  final String format;
 
   const DownloadTask({
     required this.track,
@@ -25,6 +26,7 @@ class DownloadTask {
     required this.totalBytes,
     this.filePath,
     this.error,
+    this.format = '',
   });
 
   DownloadTask copyWith({
@@ -35,6 +37,7 @@ class DownloadTask {
     String? filePath,
     String? error,
     bool clearError = false,
+    String? format,
   }) {
     return DownloadTask(
       track: track,
@@ -44,6 +47,7 @@ class DownloadTask {
       totalBytes: totalBytes ?? this.totalBytes,
       filePath: filePath ?? this.filePath,
       error: clearError ? null : (error ?? this.error),
+      format: format ?? this.format,
     );
   }
 }
@@ -141,8 +145,9 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
       final dir = _dir ??= Directory('${(await getApplicationSupportDirectory()).path}/downloads');
       if (!await dir.exists()) await dir.create(recursive: true);
       final safeName = track.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-      final finalFile = File('${dir.path}/$safeName.m4a');
-      final partFile = File('${dir.path}/$safeName.m4a.part');
+      final ext = stream.extension;
+      final finalFile = File('${dir.path}/$safeName$ext');
+      final partFile = File('${dir.path}/$safeName$ext.part');
       final existingBytes = await partFile.exists() ? await partFile.length() : 0;
       final headers = <String, String>{
         ...stream.headers,
@@ -201,6 +206,7 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
           receivedBytes: received,
           totalBytes: received,
           filePath: finalFile.path,
+          format: ext.replaceFirst('.', '').toUpperCase(),
         ),
       );
       await _saveIndex();

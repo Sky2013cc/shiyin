@@ -57,38 +57,82 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final track = player.currentTrack;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: Stack(
-        children: [
-          const Positioned.fill(child: AmbientBackground()),
-          SafeArea(
-            bottom: false,
-            child: IndexedStack(index: _index, children: _pages),
-          ),
-          Positioned(
-            left: 14,
-            right: 14,
-            bottom: 14,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (track != null && _index != 3)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _MiniPlayer(
-                      track: track,
-                      playing: player.playing,
-                      onOpen: () => setState(() => _index = 3),
-                    ),
-                  ),
-                GlassNavBar(
-                  index: _index,
-                  onChanged: (i) => setState(() => _index = i),
-                  items: _navItems,
-                ),
-              ],
-            ),
-          ),
-        ],
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 720;
+          final content = IndexedStack(index: _index, children: _pages);
+          return Stack(
+            children: [
+              const Positioned.fill(child: AmbientBackground()),
+              SafeArea(
+                child: wide
+                    ? Row(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 12, 0, 14),
+                            child: GlassSideNav(
+                              index: _index,
+                              onChanged: (i) => setState(() => _index = i),
+                              items: _navItems,
+                            ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                Expanded(
+                                  child: Center(
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(maxWidth: 1040),
+                                      child: content,
+                                    ),
+                                  ),
+                                ),
+                                if (track != null && _index != 3)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 0),
+                                    child: Center(
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(maxWidth: 720),
+                                        child: _MiniPlayer(
+                                          track: track,
+                                          playing: player.playing,
+                                          onOpen: () => setState(() => _index = 3),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                const SizedBox(height: 14),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          Expanded(child: content),
+                          if (track != null && _index != 3)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                              child: _MiniPlayer(
+                                track: track,
+                                playing: player.playing,
+                                onOpen: () => setState(() => _index = 3),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                            child: GlassNavBar(
+                              index: _index,
+                              onChanged: (i) => setState(() => _index = i),
+                              items: _navItems,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

@@ -10,6 +10,7 @@ import '../source/bilibili/bili_client.dart';
 import '../source/bilibili/bili_session.dart';
 import '../source/bilibili/bili_source.dart';
 import 'session_controller.dart';
+import 'settings_controller.dart';
 
 final biliClientProvider = Provider<BiliClient>((ref) => BiliClient());
 
@@ -49,5 +50,12 @@ final downloadControllerProvider =
     StateNotifierProvider<DownloadController, List<DownloadTask>>((ref) {
   final controller = DownloadController(ref.read(biliSourceProvider));
   controller.init();
+  return controller;
+});
+
+final settingsControllerProvider =
+    StateNotifierProvider<SettingsController, String>((ref) {
+  final controller = SettingsController(ref.read(biliSourceProvider));
+  controller.restore();
   return controller;
 });
