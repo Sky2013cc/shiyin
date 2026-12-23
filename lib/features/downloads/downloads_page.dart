@@ -111,7 +111,7 @@ class DownloadsPage extends ConsumerWidget {
                                       ],
                                     ),
                                   ),
-                                  _trailingIcon(task),
+                                  _trailingIcon(task) ?? const SizedBox.shrink(),
                                 ],
                               ),
                             );
