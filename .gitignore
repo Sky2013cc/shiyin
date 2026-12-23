@@ -1,0 +1,17 @@
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+android/
+ios/
+windows/
+linux/
+macos/
+*.iml
+.idea/
+.vscode/
+local.properties
+*.keystore
+*.jks
+key.properties

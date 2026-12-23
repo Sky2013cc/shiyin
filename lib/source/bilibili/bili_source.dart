@@ -1,0 +1,374 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
+import '../../core/models/lyric.dart';
+import '../../core/models/stream_info.dart';
+import '../../core/models/track.dart';
+import '../../core/source/source_api.dart';
+import '../../core/util/title_parser.dart';
+import 'bili_client.dart';
+
+class _AudioCandidate {
+  final String url;
+  final List<String> backups;
+  final int bandwidth;
+  final int qualityId;
+  const _AudioCandidate(this.url, this.backups, this.bandwidth, this.qualityId);
+}
+
+class BiliSource implements MusicSource {
+  BiliSource(this.client);
+  final BiliClient client;
+
+  @override
+  String get id => 'bilibili';
+
+  @override
+  String get name => '哔哩哔哩';
+
+  @override
+  Set<SourceCapability> get capabilities => {
+        SourceCapability.search,
+        SourceCapability.home,
+        SourceCapability.favorites,
+        SourceCapability.stream,
+        SourceCapability.lyrics,
+      };
+
+  @override
+  Future<List<Track>> search(String query, {int page = 1}) async {
+    final json = await client.getJson(
+      '/x/web-interface/wbi/search/type',
+      query: {
+        'search_type': 'video',
+        'keyword': query,
+        'page': page,
+        'page_size': 20,
+      },
+      wbi: true,
+    );
+    final data = _map(json['data']);
+    final list = _list(data['result']);
+    final tracks = <Track>[];
+    for (final item in list) {
+      final m = _map(item);
+      final bvid = m['bvid'] as String? ?? '';
+      if (bvid.isEmpty) continue;
+      final rawTitle = m['title'] as String? ?? '';
+      final author = m['author'] as String? ?? '';
+      final parsed = parseTrackTitle(rawTitle, author);
+      tracks.add(Track(
+        id: 'bilibili:$bvid:p1',
+        sourceId: id,
+        title: parsed.title,
+        artist: parsed.artist,
+        coverUrl: _fixUrl(m['pic'] as String?),
+        duration: parseDurationText(m['duration'] as String?),
+        bvid: bvid,
+        page: 1,
+      ));
+    }
+    return tracks;
+  }
+
+  @override
+  Future<List<HomeSection>> homeSections() async {
+    const sections = <int, String>{
+      3: '音乐区热门',
+      28: '原创音乐',
+      31: '翻唱',
+      59: '演奏',
+    };
+    final result = <HomeSection>[];
+    for (final entry in sections.entries) {
+      final tracks = await _ranking(entry.key);
+      if (tracks.isNotEmpty) {
+        result.add(HomeSection(
+          id: 'rank_${entry.key}',
+          title: entry.value,
+          tracks: tracks,
+        ));
+      }
+    }
+    return result;
+  }
+
+  Future<List<Track>> _ranking(int rid) async {
+    final json = await client.getJson(
+      '/x/web-interface/ranking/v2',
+      query: {'rid': rid, 'type': 'all'},
+    );
+    final data = _map(json['data']);
+    final tracks = <Track>[];
+    for (final item in _list(data['list'])) {
+      final m = _map(item);
+      final bvid = m['bvid'] as String? ?? '';
+      if (bvid.isEmpty) continue;
+      final rawTitle = m['title'] as String? ?? '';
+      final owner = _map(m['owner']);
+      final author = owner['name'] as String? ?? '';
+      final parsed = parseTrackTitle(rawTitle, author);
+      final durationSec = (m['duration'] as num?)?.toInt();
+      tracks.add(Track(
+        id: 'bilibili:$bvid:p1',
+        sourceId: id,
+        title: parsed.title,
+        artist: parsed.artist,
+        coverUrl: _fixUrl(m['pic'] as String?),
+        duration: durationSec == null ? null : Duration(seconds: durationSec),
+        bvid: bvid,
+        page: 1,
+      ));
+    }
+    return tracks;
+  }
+
+  @override
+  Future<List<FavoriteFolder>> favoriteFolders() async {
+    if (!client.session.isLoggedIn) return const [];
+    final json = await client.getJson(
+      '/x/v3/fav/folder/created/list-all',
+      query: {'up_mid': client.session.dedeUserId},
+      wbi: true,
+    );
+    final data = _map(json['data']);
+    final folders = <FavoriteFolder>[];
+    for (final item in _list(data['list'])) {
+      final m = _map(item);
+      folders.add(FavoriteFolder(
+        id: (m['id'] ?? '').toString(),
+        title: m['title'] as String? ?? '未命名收藏夹',
+        count: (m['media_count'] as num?)?.toInt() ?? 0,
+      ));
+    }
+    return folders;
+  }
+
+  @override
+  Future<List<Track>> favoriteTracks(String folderId, {int page = 1}) async {
+    if (!client.session.isLoggedIn) return const [];
+    final json = await client.getJson(
+      '/x/v3/fav/resource/list',
+      query: {
+        'media_id': folderId,
+        'pn': page,
+        'ps': 20,
+        'platform': 'web',
+      },
+      wbi: true,
+    );
+    final data = _map(json['data']);
+    final tracks = <Track>[];
+    for (final item in _list(data['medias'])) {
+      final m = _map(item);
+      final bvid = m['bvid'] as String? ?? '';
+      if (bvid.isEmpty) continue;
+      final rawTitle = m['title'] as String? ?? '';
+      final upper = _map(m['upper']);
+      final author = upper['name'] as String? ?? '';
+      final parsed = parseTrackTitle(rawTitle, author);
+      final durationSec = (m['duration'] as num?)?.toInt();
+      tracks.add(Track(
+        id: 'bilibili:$bvid:p1',
+        sourceId: id,
+        title: parsed.title,
+        artist: parsed.artist,
+        coverUrl: _fixUrl(m['cover'] as String?),
+        duration: durationSec == null ? null : Duration(seconds: durationSec),
+        bvid: bvid,
+        page: 1,
+      ));
+    }
+    return tracks;
+  }
+
+  Future<({int aid, int cid, String? part})> _resolveIds(Track track) async {
+    if (track.cid != null) {
+      return (aid: track.aid ?? 0, cid: track.cid!, part: track.pageTitle);
+    }
+    final json = await client.getJson(
+      '/x/web-interface/view',
+      query: {'bvid': track.bvid},
+    );
+    final data = _map(json['data']);
+    final aid = (data['aid'] as num?)?.toInt() ?? track.aid ?? 0;
+    final pages = _list(data['pages']);
+    int cid = 0;
+    String? part;
+    if (pages.isNotEmpty) {
+      final index = (track.page - 1).clamp(0, pages.length - 1);
+      final pageMap = _map(pages[index]);
+      cid = (pageMap['cid'] as num?)?.toInt() ?? 0;
+      part = pageMap['part'] as String?;
+    }
+    if (cid == 0) {
+      cid = (data['cid'] as num?)?.toInt() ?? 0;
+    }
+    return (aid: aid, cid: cid, part: part);
+  }
+
+  @override
+  Future<StreamInfo> resolveStream(Track track, {String? qualityPreference}) async {
+    final ids = await _resolveIds(track);
+    if (ids.cid == 0) {
+      throw const BiliApiException(-1, '无法获取视频 cid');
+    }
+    final json = await client.getJson(
+      '/x/player/wbi/playurl',
+      query: {
+        if (track.bvid != null && track.bvid!.isNotEmpty) 'bvid': track.bvid,
+        if (ids.aid > 0) 'avid': ids.aid,
+        'cid': ids.cid,
+        'fnval': 4048,
+        'fnver': 0,
+        'qn': 80,
+        'fourk': 1,
+      },
+      wbi: true,
+    );
+    final data = _map(json['data']);
+    final dash = _map(data['dash']);
+    final candidates = <_AudioCandidate>[];
+    _collectAudio(dash['audio'], candidates);
+    _collectAudio(dash['flac'], candidates);
+    _collectAudio(dash['dolby'], candidates);
+    if (candidates.isEmpty) {
+      throw const BiliApiException(-1, '没有可用的音频流（可能是付费/充电专属视频）');
+    }
+    candidates.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
+    final best = candidates.first;
+    return StreamInfo(
+      url: best.url,
+      backupUrls: best.backups,
+      headers: _playbackHeaders(),
+      bandwidth: best.bandwidth,
+      qualityId: best.qualityId,
+      qualityLabel: _qualityLabel(best.qualityId),
+      expiresAt: DateTime.now().add(const Duration(minutes: 20)),
+    );
+  }
+
+  Map<String, String> _playbackHeaders() {
+    final h = <String, String>{
+      'User-Agent': BiliClient.desktopUa,
+      'Referer': 'https://www.bilibili.com/',
+    };
+    if (client.session.cookie.isNotEmpty) h['Cookie'] = client.session.cookie;
+    return h;
+  }
+
+  void _collectAudio(dynamic node, List<_AudioCandidate> out) {
+    if (node == null) return;
+    if (node is List) {
+      for (final item in node) {
+        _collectAudio(item, out);
+      }
+      return;
+    }
+    if (node is Map) {
+      final m = Map<String, dynamic>.from(node);
+      final rawUrl = (m['baseUrl'] ?? m['base_url']) as String?;
+      final bandwidth = (m['bandwidth'] as num?)?.toInt();
+      if (rawUrl != null && rawUrl.isNotEmpty && bandwidth != null && bandwidth > 0) {
+        final backups = <String>[];
+        final rawBackups = m['backupUrl'] ?? m['backup_url'];
+        if (rawBackups is List) {
+          for (final b in rawBackups) {
+            if (b is String && b.isNotEmpty) backups.add(_fixUrl(b)!);
+          }
+        }
+        out.add(_AudioCandidate(
+          _fixUrl(rawUrl)!,
+          backups,
+          bandwidth,
+          (m['id'] as num?)?.toInt() ?? 0,
+        ));
+        return;
+      }
+      for (final value in m.values) {
+        _collectAudio(value, out);
+      }
+    }
+  }
+
+  Future<Lyric?> fetchSubtitleLyric(Track track) async {
+    final ids = await _resolveIds(track);
+    if (ids.cid == 0) return null;
+    final json = await client.getJson(
+      '/x/player/wbi/v2',
+      query: {
+        if (track.bvid != null && track.bvid!.isNotEmpty) 'bvid': track.bvid,
+        if (ids.aid > 0) 'aid': ids.aid,
+        'cid': ids.cid,
+      },
+      wbi: true,
+    );
+    final data = _map(json['data']);
+    final subtitle = _map(data['subtitle']);
+    final subtitles = _list(subtitle['subtitles']);
+    if (subtitles.isEmpty) return null;
+    Map<String, dynamic>? chosen;
+    for (final preferred in ['ai-zh', 'zh-CN', 'zh-Hans', 'zh-Hant', 'ai-en']) {
+      for (final item in subtitles) {
+        final m = _map(item);
+        if (m['lan'] == preferred || m['lan_doc'] == preferred) {
+          chosen = m;
+          break;
+        }
+      }
+      if (chosen != null) break;
+    }
+    chosen ??= _map(subtitles.first);
+    final rawUrl = chosen['subtitle_url'] as String? ?? '';
+    final url = _fixUrl(rawUrl);
+    if (url == null || url.isEmpty) return null;
+    final text = await client.getText(url, extraHeaders: {'Referer': 'https://www.bilibili.com/'});
+    final decoded = jsonDecode(text);
+    final body = _list((decoded is Map ? decoded['body'] : null));
+    final lines = <LyricLine>[];
+    for (final item in body) {
+      final m = _map(item);
+      final from = (m['from'] as num?)?.toDouble() ?? 0;
+      final content = (m['content'] as String? ?? '').trim();
+      if (content.isEmpty) continue;
+      lines.add(LyricLine(
+        time: Duration(milliseconds: (from * 1000).round()),
+        text: content,
+      ));
+    }
+    if (lines.isEmpty) return null;
+    return Lyric(source: 'bilibili-subtitle', lines: lines, raw: text, synced: true);
+  }
+
+  String _qualityLabel(int id) {
+    switch (id) {
+      case 30216:
+        return '64K';
+      case 30232:
+        return '132K';
+      case 30280:
+        return '192K';
+      case 30250:
+        return '杜比全景声';
+      case 30251:
+        return 'Hi-Res';
+      default:
+        return id == 0 ? '自动' : '音质 $id';
+    }
+  }
+
+  String? _fixUrl(String? url) {
+    if (url == null || url.isEmpty) return null;
+    if (url.startsWith('//')) return 'https:$url';
+    return url;
+  }
+
+  Map<String, dynamic> _map(dynamic value) {
+    if (value is Map) return Map<String, dynamic>.from(value);
+    return const {};
+  }
+
+  List<dynamic> _list(dynamic value) {
+    if (value is List) return value;
+    return const [];
+  }
+}
