@@ -57,3 +57,16 @@ if "android.permission.INTERNET" not in s:
     )
 open(manifest, "w", encoding="utf-8").write(s)
 print("patched", android_dir)
+
+# 4) Copy app icons into generated mipmap dirs
+import shutil as _shutil
+repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+src_icons = os.path.join(repo_root, "android_icons")
+res_dir = os.path.join(app_dir, "src", "main", "res")
+if os.path.isdir(src_icons):
+    for d in os.listdir(src_icons):
+        dst = os.path.join(res_dir, d)
+        os.makedirs(dst, exist_ok=True)
+        for f in os.listdir(os.path.join(src_icons, d)):
+            _shutil.copy2(os.path.join(src_icons, d, f), os.path.join(dst, f))
+    print("copied launcher icons")
