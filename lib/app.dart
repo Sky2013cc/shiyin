@@ -1,34 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/models/track.dart';
 import 'features/home/discover_page.dart';
 import 'features/library/library_page.dart';
 import 'features/player/player_page.dart';
 import 'features/search/search_page.dart';
 import 'state/player_controller.dart';
+import 'ui/ambient_background.dart';
+import 'ui/glass.dart';
+import 'ui/glass_nav_bar.dart';
+import 'ui/theme.dart';
 
 class ShiyinApp extends StatelessWidget {
   const ShiyinApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFFFF5C8A),
-      brightness: Brightness.light,
-    );
     return MaterialApp(
       title: '拾音',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: colorScheme,
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFFF5C8A),
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: ShiyinTheme.light(),
+      darkTheme: ShiyinTheme.dark(),
       themeMode: ThemeMode.system,
       home: const HomeShell(),
     );
@@ -52,98 +44,128 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     PlayerPage(),
   ];
 
+  static const _navItems = <GlassNavItem>[
+    GlassNavItem(Icons.explore_outlined, Icons.explore, '发现'),
+    GlassNavItem(Icons.search_rounded, Icons.search_rounded, '搜索'),
+    GlassNavItem(Icons.library_music_outlined, Icons.library_music, '我的'),
+    GlassNavItem(Icons.play_circle_outline, Icons.play_circle, '播放'),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final player = ref.watch(playerControllerProvider);
     final track = player.currentTrack;
     return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(child: IndexedStack(index: _index, children: _pages)),
-            if (track != null && _index != 3)
-              Material(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: InkWell(
-                  onTap: () => setState(() => _index = 3),
-                  child: SizedBox(
-                    height: 56,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        children: [
-                          Icon(
-                            player.playing
-                                ? Icons.graphic_eq
-                                : Icons.music_note,
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  track.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                                Text(
-                                  track.artist,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: Icon(
-                              player.playing ? Icons.pause : Icons.play_arrow,
-                            ),
-                            onPressed: () => ref
-                                .read(playerControllerProvider.notifier)
-                                .togglePlay(),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.skip_next),
-                            onPressed: () => ref
-                                .read(playerControllerProvider.notifier)
-                                .next(),
-                          ),
-                        ],
-                      ),
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          const Positioned.fill(child: AmbientBackground()),
+          SafeArea(
+            bottom: false,
+            child: IndexedStack(index: _index, children: _pages),
+          ),
+          Positioned(
+            left: 14,
+            right: 14,
+            bottom: 14,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (track != null && _index != 3)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _MiniPlayer(
+                      track: track,
+                      playing: player.playing,
+                      onOpen: () => setState(() => _index = 3),
                     ),
                   ),
+                GlassNavBar(
+                  index: _index,
+                  onChanged: (i) => setState(() => _index = i),
+                  items: _navItems,
                 ),
-              ),
-          ],
-        ),
+              ],
+            ),
+          ),
+        ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.explore_outlined),
-            selectedIcon: Icon(Icons.explore),
-            label: '发现',
+    );
+  }
+}
+
+class _MiniPlayer extends ConsumerWidget {
+  const _MiniPlayer({
+    required this.track,
+    required this.playing,
+    required this.onOpen,
+  });
+
+  final Track track;
+  final bool playing;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final controller = ref.read(playerControllerProvider.notifier);
+    return Glass(
+      borderRadius: 26,
+      blur: 24,
+      onTap: onOpen,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.10),
+          blurRadius: 24,
+          offset: const Offset(0, 8),
+        ),
+      ],
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: SizedBox(
+              width: 42,
+              height: 42,
+              child: track.coverUrl == null
+                  ? Container(
+                      color: scheme.primaryContainer,
+                      child: Icon(Icons.music_note, color: scheme.onPrimaryContainer),
+                    )
+                  : Image.network(
+                      track.coverUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        color: scheme.primaryContainer,
+                        child: Icon(Icons.music_note, color: scheme.onPrimaryContainer),
+                      ),
+                    ),
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.search),
-            label: '搜索',
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        )),
+              ],
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.library_music_outlined),
-            selectedIcon: Icon(Icons.library_music),
-            label: '我的',
+          IconButton(
+            icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+            onPressed: controller.togglePlay,
           ),
-          NavigationDestination(
-            icon: Icon(Icons.play_circle_outline),
-            selectedIcon: Icon(Icons.play_circle),
-            label: '播放',
+          IconButton(
+            icon: const Icon(Icons.skip_next_rounded),
+            onPressed: () => controller.next(),
           ),
         ],
       ),

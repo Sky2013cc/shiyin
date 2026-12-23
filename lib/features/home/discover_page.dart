@@ -4,6 +4,7 @@ import '../../core/models/track.dart';
 import '../../core/source/source_api.dart';
 import '../../state/player_controller.dart';
 import '../../state/providers.dart';
+import '../../ui/glass.dart';
 
 class DiscoverPage extends ConsumerStatefulWidget {
   const DiscoverPage({super.key});
@@ -32,58 +33,87 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('拾音 · 发现'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: () => setState(_reload),
-          ),
-        ],
-      ),
+      backgroundColor: Colors.transparent,
       body: FutureBuilder<List<HomeSection>>(
         future: _future,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+          final sections = snapshot.data ?? const <HomeSection>[];
+          return RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 180),
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    const Text('加载失败'),
-                    const SizedBox(height: 8),
-                    Text(
-                      snapshot.error.toString(),
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('发现', style: Theme.of(context).textTheme.headlineLarge),
+                          const SizedBox(height: 4),
+                          Text(
+                            '从 B 站音乐区发现好听的',
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () => setState(_reload),
-                      child: const Text('重试'),
+                    Glass(
+                      width: 46,
+                      height: 46,
+                      borderRadius: 23,
+                      onTap: () => setState(_reload),
+                      child: const Icon(Icons.refresh_rounded, size: 22),
                     ),
                   ],
                 ),
-              ),
-            );
-          }
-          final sections = snapshot.data ?? const <HomeSection>[];
-          if (sections.isEmpty) {
-            return const Center(child: Text('暂无内容'));
-          }
-          return RefreshIndicator(
-            onRefresh: _refresh,
-            child: ListView.builder(
-              padding: const EdgeInsets.only(bottom: 24),
-              itemCount: sections.length,
-              itemBuilder: (context, index) {
-                return _SectionView(section: sections[index]);
-              },
+                const SizedBox(height: 18),
+                if (snapshot.connectionState == ConnectionState.waiting)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 120),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (snapshot.hasError)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 80),
+                    child: Glass(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        children: [
+                          const Icon(Icons.cloud_off_rounded, size: 44),
+                          const SizedBox(height: 10),
+                          const Text('加载失败'),
+                          const SizedBox(height: 6),
+                          Text(
+                            snapshot.error.toString(),
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                          ),
+                          const SizedBox(height: 14),
+                          FilledButton(
+                            onPressed: () => setState(_reload),
+                            child: const Text('重试'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (sections.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 120),
+                    child: Center(child: Text('暂无内容')),
+                  )
+                else
+                  for (final section in sections) _SectionView(section: section),
+              ],
             ),
           );
         },
@@ -94,28 +124,43 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
 
 class _SectionView extends ConsumerWidget {
   const _SectionView({required this.section});
-
   final HomeSection section;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-          child: Text(
-            section.title,
-            style: Theme.of(context).textTheme.titleMedium,
+          padding: const EdgeInsets.only(top: 20, bottom: 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(section.title, style: Theme.of(context).textTheme.titleLarge),
+              ),
+              Glass(
+                borderRadius: 14,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                child: Text(
+                  '${section.tracks.length} 首',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         SizedBox(
-          height: 196,
+          height: 204,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            clipBehavior: Clip.none,
             itemCount: section.tracks.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
             itemBuilder: (context, index) {
               final track = section.tracks[index];
               return _TrackCard(
@@ -136,46 +181,84 @@ class _SectionView extends ConsumerWidget {
 
 class _TrackCard extends StatelessWidget {
   const _TrackCard({required this.track, required this.onTap});
-
   final Track track;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      width: 136,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+      width: 140,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                width: 136,
-                height: 136,
-                child: track.coverUrl == null
-                    ? Container(
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                        child: const Icon(Icons.music_note, size: 44),
-                      )
-                    : Image.network(
-                        track.coverUrl!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(
-                          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                          child: const Icon(Icons.music_note, size: 44),
+            Container(
+              width: 140,
+              height: 140,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  BoxShadow(
+                    color: scheme.primary.withValues(alpha: 0.18),
+                    blurRadius: 20,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    track.coverUrl == null
+                        ? Container(
+                            color: scheme.primaryContainer,
+                            child: Icon(Icons.music_note, size: 48, color: scheme.onPrimaryContainer),
+                          )
+                        : Image.network(
+                            track.coverUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Container(
+                              color: scheme.primaryContainer,
+                              child: Icon(Icons.music_note, size: 48, color: scheme.onPrimaryContainer),
+                            ),
+                          ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Colors.black.withValues(alpha: 0.35)],
                         ),
                       ),
+                    ),
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.24),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
+                        ),
+                        child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 10),
             Text(
               track.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, height: 1.3),
             ),
           ],
         ),

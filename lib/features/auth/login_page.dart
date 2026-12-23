@@ -4,6 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../source/bilibili/bili_auth.dart';
 import '../../state/providers.dart';
+import '../../state/session_controller.dart';
+import '../../ui/ambient_background.dart';
+import '../../ui/glass.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
@@ -76,44 +79,86 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final qr = _qr;
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('扫码登录')),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (qr != null)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          const Positioned.fill(child: AmbientBackground()),
+          SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 20, 8),
+                  child: Row(
+                    children: [
+                      Glass(
+                        width: 44,
+                        height: 44,
+                        borderRadius: 22,
+                        onTap: () => Navigator.of(context).pop(),
+                        child: const Icon(Icons.arrow_back_rounded),
+                      ),
+                      const SizedBox(width: 12),
+                      Text('扫码登录', style: Theme.of(context).textTheme.titleLarge),
+                    ],
                   ),
-                  child: QrImageView(
-                    data: qr.url,
-                    size: 220,
-                    backgroundColor: Colors.white,
-                  ),
-                )
-              else
-                const SizedBox(
-                  width: 220,
-                  height: 220,
-                  child: Center(child: CircularProgressIndicator()),
                 ),
-              const SizedBox(height: 18),
-              Text(_status, textAlign: TextAlign.center),
-              const SizedBox(height: 8),
-              Text(
-                'Cookie 只保存在本机，用于同步收藏夹与获取音频流',
-                style: Theme.of(context).textTheme.bodySmall,
-                textAlign: TextAlign.center,
-              ),
-            ],
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: Glass(
+                        padding: const EdgeInsets.all(26),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (qr != null)
+                              Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(26),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: scheme.primary.withValues(alpha: 0.18),
+                                      blurRadius: 26,
+                                      offset: const Offset(0, 10),
+                                    ),
+                                  ],
+                                ),
+                                child: QrImageView(
+                                  data: qr.url,
+                                  size: 220,
+                                  backgroundColor: Colors.white,
+                                ),
+                              )
+                            else
+                              const SizedBox(
+                                width: 240,
+                                height: 240,
+                                child: Center(child: CircularProgressIndicator()),
+                              ),
+                            const SizedBox(height: 18),
+                            Text(_status, textAlign: TextAlign.center),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Cookie 只保存在本机，用于同步收藏夹与获取音频流',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

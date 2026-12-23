@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/track.dart';
 import '../../state/player_controller.dart';
 import '../../state/providers.dart';
+import '../../ui/ambient_background.dart';
+import '../../ui/glass.dart';
 import 'download_controller.dart';
 
 class DownloadsPage extends ConsumerWidget {
@@ -11,69 +13,150 @@ class DownloadsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tasks = ref.watch(downloadControllerProvider);
-    if (tasks.isEmpty) {
-      return const Scaffold(
-        appBar: _DownloadsAppBar(),
-        body: Center(child: Text('还没有下载的内容')),
-      );
-    }
+    final scheme = Theme.of(context).colorScheme;
     final doneTracks = <Track>[
       for (final t in tasks)
         if (t.status == DownloadStatus.done && t.filePath != null)
           t.track.copyWith(localPath: t.filePath),
     ];
     return Scaffold(
-      appBar: const _DownloadsAppBar(),
-      body: ListView.separated(
-        itemCount: tasks.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
-        itemBuilder: (context, index) {
-          final task = tasks[index];
-          final track = task.track;
-          final isDone = task.status == DownloadStatus.done && task.filePath != null;
-          return ListTile(
-            leading: _cover(context, track),
-            title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            subtitle: _subtitle(context, task),
-            trailing: _trailingIcon(task),
-            onTap: isDone
-                ? () {
-                    final playIndex = doneTracks.indexWhere((t) => t.id == track.id);
-                    if (playIndex >= 0) {
-                      ref
-                          .read(playerControllerProvider.notifier)
-                          .playTracks(doneTracks, playIndex);
-                      Navigator.of(context).pop();
-                    }
-                  }
-                : null,
-          );
-        },
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          const Positioned.fill(child: AmbientBackground()),
+          SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 20, 8),
+                  child: Row(
+                    children: [
+                      Glass(
+                        width: 44,
+                        height: 44,
+                        borderRadius: 22,
+                        onTap: () => Navigator.of(context).pop(),
+                        child: const Icon(Icons.arrow_back_rounded),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('我的下载', style: Theme.of(context).textTheme.titleLarge),
+                            Text(
+                              '仅供个人离线缓存，请勿传播',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: tasks.isEmpty
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.download_done_rounded,
+                                  size: 56, color: scheme.onSurfaceVariant),
+                              const SizedBox(height: 10),
+                              Text('还没有下载的内容',
+                                  style: TextStyle(color: scheme.onSurfaceVariant)),
+                            ],
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(20, 6, 20, 40),
+                          itemCount: tasks.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 10),
+                          itemBuilder: (context, index) {
+                            final task = tasks[index];
+                            final track = task.track;
+                            final isDone = task.status == DownloadStatus.done &&
+                                task.filePath != null;
+                            return Glass(
+                              borderRadius: 24,
+                              padding: const EdgeInsets.all(10),
+                              onTap: isDone
+                                  ? () {
+                                      final playIndex = doneTracks
+                                          .indexWhere((t) => t.id == track.id);
+                                      if (playIndex >= 0) {
+                                        ref
+                                            .read(playerControllerProvider.notifier)
+                                            .playTracks(doneTracks, playIndex);
+                                        Navigator.of(context).pop();
+                                      }
+                                    }
+                                  : null,
+                              child: Row(
+                                children: [
+                                  _cover(context, track),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(track.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontWeight: FontWeight.w700)),
+                                        const SizedBox(height: 4),
+                                        _subtitle(context, task),
+                                      ],
+                                    ),
+                                  ),
+                                  _trailingIcon(task),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _cover(BuildContext context, Track track) {
+    final scheme = Theme.of(context).colorScheme;
+    final fallback = Container(
+      width: 52,
+      height: 52,
+      color: scheme.primaryContainer,
+      child: Icon(Icons.music_note, color: scheme.onPrimaryContainer),
+    );
     if (track.coverUrl == null) {
-      return const CircleAvatar(child: Icon(Icons.music_note));
+      return ClipRRect(borderRadius: BorderRadius.circular(16), child: fallback);
     }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(16),
       child: Image.network(
         track.coverUrl!,
-        width: 48,
-        height: 48,
+        width: 52,
+        height: 52,
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) =>
-            const CircleAvatar(child: Icon(Icons.music_note)),
+        errorBuilder: (_, __, ___) => fallback,
       ),
     );
   }
 
   Widget _subtitle(BuildContext context, DownloadTask task) {
+    final scheme = Theme.of(context).colorScheme;
     switch (task.status) {
       case DownloadStatus.queued:
-        return const Text('等待中');
+        return Text('等待中',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ));
       case DownloadStatus.downloading:
         final totalMb = task.totalBytes > 0
             ? '${(task.totalBytes / 1024 / 1024).toStringAsFixed(1)}MB'
@@ -81,19 +164,30 @@ class DownloadsPage extends ConsumerWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            LinearProgressIndicator(value: task.progress),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: task.progress, minHeight: 5),
+            ),
             const SizedBox(height: 4),
-            Text('${(task.progress * 100).toStringAsFixed(0)}% / $totalMb'),
+            Text('${(task.progress * 100).toStringAsFixed(0)}% / $totalMb',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    )),
           ],
         );
       case DownloadStatus.done:
-        return Text(task.track.artist, maxLines: 1, overflow: TextOverflow.ellipsis);
+        return Text(task.track.artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ));
       case DownloadStatus.failed:
         return Text(
           task.error ?? '下载失败',
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
+          style: TextStyle(color: scheme.error),
         );
     }
   }
@@ -101,7 +195,7 @@ class DownloadsPage extends ConsumerWidget {
   Widget? _trailingIcon(DownloadTask task) {
     switch (task.status) {
       case DownloadStatus.queued:
-        return const Icon(Icons.hourglass_empty);
+        return const Icon(Icons.hourglass_empty_rounded);
       case DownloadStatus.downloading:
         return const SizedBox(
           width: 18,
@@ -109,31 +203,9 @@ class DownloadsPage extends ConsumerWidget {
           child: CircularProgressIndicator(strokeWidth: 2),
         );
       case DownloadStatus.done:
-        return const Icon(Icons.play_circle_outline);
+        return const Icon(Icons.play_circle_outline_rounded);
       case DownloadStatus.failed:
-        return const Icon(Icons.error_outline);
+        return const Icon(Icons.error_outline_rounded);
     }
-  }
-}
-
-class _DownloadsAppBar extends StatelessWidget implements PreferredSizeWidget {
-  const _DownloadsAppBar();
-  @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
-  @override
-  Widget build(BuildContext context) {
-    return AppBar(
-      title: const Text('我的下载'),
-      bottom: const PreferredSize(
-        preferredSize: Size.fromHeight(22),
-        child: Padding(
-          padding: EdgeInsets.only(bottom: 6),
-          child: Text(
-            '仅供个人离线缓存，请勿传播',
-            style: TextStyle(fontSize: 11),
-          ),
-        ),
-      ),
-    );
   }
 }
