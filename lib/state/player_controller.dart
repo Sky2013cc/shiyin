@@ -1,10 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:media_kit/media_kit.dart';
+import 'package:media_kit/media_kit.dart' hide Track;
 import '../core/models/track.dart';
 import '../core/source/source_api.dart';
 import 'providers.dart';
 
-enum RepeatMode { none, all, one }
+enum LoopMode { none, all, one }
 
 class PlayerState {
   final List<Track> queue;
@@ -13,7 +13,7 @@ class PlayerState {
   final bool loading;
   final Duration position;
   final Duration duration;
-  final RepeatMode repeatMode;
+  final LoopMode repeatMode;
   final bool shuffle;
   final String? error;
 
@@ -24,7 +24,7 @@ class PlayerState {
     this.loading = false,
     this.position = Duration.zero,
     this.duration = Duration.zero,
-    this.repeatMode = RepeatMode.none,
+    this.repeatMode = LoopMode.none,
     this.shuffle = false,
     this.error,
   });
@@ -41,7 +41,7 @@ class PlayerState {
     bool? loading,
     Duration? position,
     Duration? duration,
-    RepeatMode? repeatMode,
+    LoopMode? repeatMode,
     bool? shuffle,
     String? error,
     bool clearError = false,
@@ -135,7 +135,7 @@ class PlayerController extends StateNotifier<PlayerState> {
 
   Future<void> next({bool auto = false}) async {
     if (state.queue.isEmpty) return;
-    if (state.repeatMode == RepeatMode.one && auto) {
+    if (state.repeatMode == LoopMode.one && auto) {
       await _playIndex(state.index);
       return;
     }
@@ -149,7 +149,7 @@ class PlayerController extends StateNotifier<PlayerState> {
     }
     if (state.index + 1 < state.queue.length) {
       await _playIndex(state.index + 1);
-    } else if (state.repeatMode == RepeatMode.all) {
+    } else if (state.repeatMode == LoopMode.all) {
       await _playIndex(0);
     } else {
       await _player.stop();
@@ -169,11 +169,11 @@ class PlayerController extends StateNotifier<PlayerState> {
     }
   }
 
-  void cycleRepeatMode() {
+  void cycleLoopMode() {
     final nextMode = switch (state.repeatMode) {
-      RepeatMode.none => RepeatMode.all,
-      RepeatMode.all => RepeatMode.one,
-      RepeatMode.one => RepeatMode.none,
+      LoopMode.none => LoopMode.all,
+      LoopMode.all => LoopMode.one,
+      LoopMode.one => LoopMode.none,
     };
     state = state.copyWith(repeatMode: nextMode);
   }

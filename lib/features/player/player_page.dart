@@ -132,14 +132,14 @@ class PlayerPage extends ConsumerWidget {
                 ),
                 IconButton(
                   icon: Icon(
-                    state.repeatMode == RepeatMode.one
+                    state.repeatMode == LoopMode.one
                         ? Icons.repeat_one
                         : Icons.repeat,
-                    color: state.repeatMode == RepeatMode.none
+                    color: state.repeatMode == LoopMode.none
                         ? null
                         : Theme.of(context).colorScheme.primary,
                   ),
-                  onPressed: controller.cycleRepeatMode,
+                  onPressed: controller.cycleLoopMode,
                 ),
               ],
             ),
