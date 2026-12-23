@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/source/source_api.dart';
 import '../../state/providers.dart';
-import '../../state/session_controller.dart';
 import '../auth/login_page.dart';
 import 'favorite_tracks_page.dart';
 

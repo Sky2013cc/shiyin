@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:dio/dio.dart';
 import '../../core/models/lyric.dart';
 import '../../core/models/stream_info.dart';
 import '../../core/models/track.dart';
