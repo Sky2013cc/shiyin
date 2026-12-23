@@ -38,7 +38,9 @@ for root, _dirs, files in os.walk(kotlin_root):
             s = open(p, encoding="utf-8").read()
             if "package app.shiyin.shiyin" in s:
                 s = s.replace("package app.shiyin.shiyin", "package app.shiyin.music")
-                open(p, "w", encoding="utf-8").write(s)
+            s = s.replace("import io.flutter.embedding.android.FlutterActivity", "import com.ryanheise.audioservice.AudioServiceActivity")
+            s = s.replace(": FlutterActivity()", ": AudioServiceActivity()")
+            open(p, "w", encoding="utf-8").write(s)
 
 # 3) AndroidManifest: label + INTERNET + foreground service permissions
 manifest = os.path.join(app_dir, "src", "main", "AndroidManifest.xml")
@@ -55,6 +57,23 @@ if "android.permission.INTERNET" not in s:
         "    <application",
         1,
     )
+if "com.ryanheise.audioservice.AudioService" not in s:
+    s = s.replace("</application>", """        <service
+            android:name="com.ryanheise.audioservice.AudioService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name="com.ryanheise.audioservice.MediaButtonReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+    </application>""")
 open(manifest, "w", encoding="utf-8").write(s)
 print("patched", android_dir)
 

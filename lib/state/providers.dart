@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/lyrics/lyrics_provider.dart';
 import '../core/source/source_api.dart';
 import '../core/source/source_registry.dart';
+import '../features/downloads/download_controller.dart';
 import '../lyrics/bili_lyrics_provider.dart';
 import '../lyrics/lrclib_provider.dart';
 import '../source/bilibili/bili_auth.dart';
@@ -42,4 +43,11 @@ final lyricsServiceProvider = Provider<LyricsService>((ref) {
   service.register(BiliSubtitleLyricsProvider(ref.read(biliSourceProvider)));
   service.register(LrclibProvider());
   return service;
+});
+
+final downloadControllerProvider =
+    StateNotifierProvider<DownloadController, List<DownloadTask>>((ref) {
+  final controller = DownloadController(ref.read(biliSourceProvider));
+  controller.init();
+  return controller;
 });

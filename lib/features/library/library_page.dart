@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/source/source_api.dart';
 import '../../state/providers.dart';
 import '../auth/login_page.dart';
+import '../downloads/downloads_page.dart';
 import 'favorite_tracks_page.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
@@ -79,10 +80,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ListTile(
                   leading: const Icon(Icons.download_for_offline_outlined),
                   title: const Text('我的下载'),
-                  subtitle: const Text('离线下载（开发中）'),
+                  subtitle: const Text('离线缓存，仅供个人使用'),
+                  trailing: const Icon(Icons.chevron_right),
                   onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('下载功能即将上线')),
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const DownloadsPage(),
+                      ),
                     );
                   },
                 ),

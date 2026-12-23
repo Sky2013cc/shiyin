@@ -338,6 +338,36 @@ class BiliSource implements MusicSource {
     return Lyric(source: 'bilibili-subtitle', lines: lines, raw: text, synced: true);
   }
 
+  @override
+  Future<List<Track>> expandTrack(Track track) async {
+    if (track.sourceId != id || track.bvid == null || track.bvid!.isEmpty) {
+      return [track];
+    }
+    final json = await client.getJson(
+      '/x/web-interface/view',
+      query: {'bvid': track.bvid},
+    );
+    final data = _map(json['data']);
+    final aid = (data['aid'] as num?)?.toInt();
+    final pages = _list(data['pages']);
+    if (pages.length <= 1) return [track];
+    final result = <Track>[];
+    for (var i = 0; i < pages.length; i++) {
+      final m = _map(pages[i]);
+      final cid = (m['cid'] as num?)?.toInt();
+      final part = m['part'] as String?;
+      final pageNo = (m['page'] as num?)?.toInt() ?? (i + 1);
+      result.add(track.copyWith(
+        id: 'bilibili:' + (track.bvid ?? '') + ':p' + pageNo.toString(),
+        aid: aid,
+        cid: cid,
+        page: pageNo,
+        pageTitle: part,
+      ));
+    }
+    return result;
+  }
+
   String _qualityLabel(int id) {
     switch (id) {
       case 30216:

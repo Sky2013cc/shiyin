@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
 import '../core/models/track.dart';
 import '../core/source/source_api.dart';
+import 'audio_handler.dart';
 import 'providers.dart';
 
 enum LoopMode { none, all, one }
@@ -60,17 +62,24 @@ class PlayerState {
   }
 }
 
-class PlayerController extends StateNotifier<PlayerState> {
+class PlayerController extends StateNotifier<PlayerState>
+    implements PlayerCommandTarget {
   PlayerController(this._source) : super(const PlayerState()) {
     _player = Player();
     _player.stream.playing.listen((playing) {
-      if (mounted) state = state.copyWith(playing: playing);
+      if (!mounted) return;
+      state = state.copyWith(playing: playing);
+      _syncHandler();
     });
     _player.stream.position.listen((position) {
-      if (mounted) state = state.copyWith(position: position);
+      if (!mounted) return;
+      state = state.copyWith(position: position);
+      _syncHandler();
     });
     _player.stream.duration.listen((duration) {
-      if (mounted) state = state.copyWith(duration: duration);
+      if (!mounted) return;
+      state = state.copyWith(duration: duration);
+      _syncHandler();
     });
     _player.stream.completed.listen((done) {
       if (done && mounted) _onCompleted();
@@ -80,6 +89,9 @@ class PlayerController extends StateNotifier<PlayerState> {
         state = state.copyWith(loading: false, error: message);
       }
     });
+    try {
+      PlayerAudioService.handler.attachTarget(this);
+    } catch (_) {}
   }
 
   final MusicSource _source;
@@ -88,11 +100,21 @@ class PlayerController extends StateNotifier<PlayerState> {
   Future<void> playTracks(List<Track> tracks, int startIndex) async {
     if (tracks.isEmpty) return;
     final safeIndex = startIndex.clamp(0, tracks.length - 1);
+    var expanded = <Track>[tracks[safeIndex]];
+    try {
+      expanded = await _source.expandTrack(tracks[safeIndex]);
+    } catch (_) {}
+    final queue = <Track>[
+      ...tracks.sublist(0, safeIndex),
+      ...expanded,
+      ...tracks.sublist(safeIndex + 1),
+    ];
     state = state.copyWith(
-      queue: List<Track>.from(tracks),
+      queue: queue,
       index: safeIndex,
       clearError: true,
     );
+    _pushQueue();
     await _playIndex(safeIndex);
   }
 
@@ -111,27 +133,64 @@ class PlayerController extends StateNotifier<PlayerState> {
       duration: track.duration ?? Duration.zero,
       clearError: true,
     );
+    _syncHandler();
     try {
-      final stream = await _source.resolveStream(track);
-      await _player.open(Media(stream.url, httpHeaders: stream.headers), play: true);
-      if (mounted) state = state.copyWith(loading: false);
+      final localPath = track.localPath;
+      if (localPath != null && File(localPath).existsSync()) {
+        await _player.open(Media(localPath), play: true);
+      } else {
+        final stream = await _source.resolveStream(track);
+        await _player.open(Media(stream.url, httpHeaders: stream.headers), play: true);
+      }
+      if (mounted) {
+        state = state.copyWith(loading: false);
+        _syncHandler();
+      }
     } catch (error) {
       if (mounted) {
         state = state.copyWith(loading: false, error: error.toString());
+        _syncHandler();
       }
+    }
+  }
+
+  @override
+  Future<void> play() async {
+    if (state.currentTrack == null) return;
+    await _player.play();
+  }
+
+  @override
+  Future<void> pause() async {
+    await _player.pause();
+  }
+
+  @override
+  Future<void> stop() async {
+    await _player.stop();
+    if (mounted) {
+      state = state.copyWith(playing: false, position: Duration.zero);
+      _syncHandler();
     }
   }
 
   Future<void> togglePlay() async {
     if (state.currentTrack == null) return;
     if (state.playing) {
-      await _player.pause();
+      await pause();
     } else {
-      await _player.play();
+      await play();
     }
   }
 
+  @override
   Future<void> seek(Duration position) => _player.seek(position);
+
+  @override
+  Future<void> skipToNext() => next();
+
+  @override
+  Future<void> skipToPrevious() => previous();
 
   Future<void> next({bool auto = false}) async {
     if (state.queue.isEmpty) return;
@@ -152,7 +211,7 @@ class PlayerController extends StateNotifier<PlayerState> {
     } else if (state.repeatMode == LoopMode.all) {
       await _playIndex(0);
     } else {
-      await _player.stop();
+      await stop();
     }
   }
 
@@ -186,12 +245,37 @@ class PlayerController extends StateNotifier<PlayerState> {
     state = state.copyWith(clearError: true);
   }
 
+  void _pushQueue() {
+    try {
+      PlayerAudioService.handler.setQueueTracks(state.queue);
+    } catch (_) {}
+  }
+
+  void _syncHandler() {
+    final track = state.currentTrack;
+    if (track == null) return;
+    try {
+      PlayerAudioService.handler.updateNowPlaying(
+        track: track,
+        playing: state.playing,
+        loading: state.loading,
+        position: state.position,
+        duration: state.duration,
+        index: state.index,
+        total: state.queue.length,
+      );
+    } catch (_) {}
+  }
+
   Future<void> _onCompleted() async {
     await next(auto: true);
   }
 
   @override
   void dispose() {
+    try {
+      PlayerAudioService.handler.detachTarget(this);
+    } catch (_) {}
     _player.dispose();
     super.dispose();
   }

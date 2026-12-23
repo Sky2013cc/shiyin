@@ -34,4 +34,7 @@ abstract class MusicSource {
   Future<List<Track>> favoriteTracks(String folderId, {int page = 1});
 
   Future<StreamInfo> resolveStream(Track track, {String? qualityPreference});
+
+  /// 把一个视频展开为分P 曲目列表（单 P 返回自身）。
+  Future<List<Track>> expandTrack(Track track) async => [track];
 }

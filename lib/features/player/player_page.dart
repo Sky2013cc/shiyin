@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/lyric.dart';
 import '../../core/models/track.dart';
+import '../downloads/download_controller.dart';
 import '../../state/player_controller.dart';
 import '../../state/providers.dart';
 
@@ -32,7 +33,21 @@ class PlayerPage extends ConsumerWidget {
         : (track.duration?.inMilliseconds ?? 1);
     final posMs = state.position.inMilliseconds.clamp(0, maxMs).toDouble();
     return Scaffold(
-      appBar: AppBar(title: const Text('正在播放')),
+      appBar: AppBar(
+        title: const Text('正在播放'),
+        actions: [
+          IconButton(
+            tooltip: '下载',
+            icon: const Icon(Icons.download_for_offline_outlined),
+            onPressed: () {
+              ref.read(downloadControllerProvider.notifier).downloadTrack(track);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('已加入下载队列')),
+              );
+            },
+          ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20),
         child: Column(
@@ -168,6 +183,8 @@ class LyricsView extends ConsumerStatefulWidget {
 
 class _LyricsViewState extends ConsumerState<LyricsView> {
   Future<Lyric?>? _future;
+  final ScrollController _scrollController = ScrollController();
+  int _lastActive = -1;
 
   @override
   void initState() {
@@ -179,6 +196,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   void didUpdateWidget(covariant LyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.track.id != widget.track.id) {
+      _lastActive = -1;
       _load();
     }
   }
@@ -188,7 +206,17 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
   }
 
   @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final position = ref.watch(
+      playerControllerProvider.select((state) => state.position),
+    );
+    final theme = Theme.of(context);
     return FutureBuilder<Lyric?>(
       future: _future,
       builder: (context, snapshot) {
@@ -199,15 +227,53 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
         if (lyric == null || lyric.isEmpty) {
           return const Center(child: Text('没有找到歌词'));
         }
+        int active = -1;
+        if (lyric.synced) {
+          for (var i = 0; i < lyric.lines.length; i++) {
+            if (lyric.lines[i].time <= position) {
+              active = i;
+            } else {
+              break;
+            }
+          }
+          if (active != _lastActive) {
+            _lastActive = active;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!_scrollController.hasClients || active < 0) return;
+              final target = (active * 44.0).clamp(
+                0.0,
+                _scrollController.position.maxScrollExtent,
+              );
+              _scrollController.animateTo(
+                target,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOut,
+              );
+            });
+          }
+        }
         return ListView.builder(
+          controller: _scrollController,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           itemCount: lyric.lines.length,
           itemBuilder: (context, index) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Text(
-                lyric.lines[index].text,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyMedium,
+            final isActive = index == active;
+            return SizedBox(
+              height: 44,
+              child: Center(
+                child: Text(
+                  lyric.lines[index].text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: isActive ? 17 : 14,
+                    fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+                    color: isActive
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             );
           },
