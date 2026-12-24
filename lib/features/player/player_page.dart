@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/lyric.dart';
 import '../../core/models/track.dart';
@@ -261,13 +262,21 @@ class PlayerPage extends ConsumerWidget {
                             ? Icons.pause_rounded
                             : Icons.play_arrow_rounded),
                   ),
-                  onPressed: state.loading ? null : controller.togglePlay,
+                  onPressed: state.loading
+                      ? null
+                      : () {
+                          HapticFeedback.mediumImpact();
+                          controller.togglePlay();
+                        },
                 ),
               ),
               IconButton(
                 iconSize: 34,
                 icon: const Icon(Icons.skip_next_rounded),
-                onPressed: () => controller.next(),
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  controller.next();
+                },
               ),
               IconButton(
                 icon: Icon(
@@ -278,7 +287,10 @@ class PlayerPage extends ConsumerWidget {
                       ? scheme.onSurfaceVariant
                       : scheme.primary,
                 ),
-                onPressed: controller.cycleLoopMode,
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  controller.cycleLoopMode();
+                },
               ),
             ],
           ),
@@ -800,7 +812,10 @@ class _MiniChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return GestureDetector(
-      onTap: onTap,
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(

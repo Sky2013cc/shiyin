@@ -1,5 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'glass.dart';
+import 'package:flutter/services.dart';
 
 class GlassNavItem {
   final IconData icon;
@@ -8,85 +9,180 @@ class GlassNavItem {
   const GlassNavItem(this.icon, this.selectedIcon, this.label);
 }
 
-class GlassNavBar extends StatelessWidget {
+/// Material 3 Expressive 底部胶囊导航：
+/// - 点击切换（带轻触反馈）
+/// - 可左右拖动导航栏切换卡片，指示器跟手移动
+/// - 与 PageView 的滚动位置联动（position 为当前页面的浮点位置）
+class GlassNavBar extends StatefulWidget {
   const GlassNavBar({
     super.key,
     required this.index,
     required this.onChanged,
     required this.items,
+    this.position,
   });
 
   final int index;
   final ValueChanged<int> onChanged;
   final List<GlassNavItem> items;
+  final ValueListenable<double>? position;
+
+  @override
+  State<GlassNavBar> createState() => _GlassNavBarState();
+}
+
+class _GlassNavBarState extends State<GlassNavBar> {
+  bool _dragging = false;
+  double _dragPx = 0;
+  double _startPos = 0;
+
+  void _onTap(int i) {
+    if (i == widget.index) return;
+    HapticFeedback.selectionClick();
+    widget.onChanged(i);
+  }
+
+  void _finishDrag(double velocity, double itemWidth) {
+    final raw = _startPos + _dragPx / itemWidth + (velocity.abs() > 600 ? velocity.sign * 0.35 : 0);
+    final target = raw.round().clamp(0, widget.items.length - 1);
+    setState(() {
+      _dragging = false;
+      _dragPx = 0;
+    });
+    if (target != widget.index) {
+      HapticFeedback.selectionClick();
+      widget.onChanged(target);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Glass(
-      borderRadius: 32,
-      blur: 24,
-      padding: const EdgeInsets.all(6),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.12),
-          blurRadius: 28,
-          offset: const Offset(0, 10),
-        ),
-      ],
-      child: Row(
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onChanged(i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutBack,
-                  padding: const EdgeInsets.symmetric(vertical: 9),
-                  decoration: BoxDecoration(
-                    color: i == index ? scheme.primary : Colors.transparent,
-                    borderRadius: BorderRadius.circular(26),
-                    boxShadow: i == index
-                        ? [
-                            BoxShadow(
-                              color: scheme.primary.withValues(alpha: 0.32),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ]
-                        : null,
+    return Container(
+      height: 68,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.97),
+        borderRadius: BorderRadius.circular(34),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final itemWidth = (constraints.maxWidth - 12) / widget.items.length;
+
+          Widget buildWithBase(double basePos) {
+            final pos = (_dragging
+                    ? _startPos + _dragPx / itemWidth
+                    : basePos)
+                .clamp(0.0, (widget.items.length - 1).toDouble());
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragStart: (_) {
+                setState(() {
+                  _dragging = true;
+                  _dragPx = 0;
+                  _startPos = widget.index.toDouble();
+                });
+                HapticFeedback.selectionClick();
+              },
+              onHorizontalDragUpdate: (details) {
+                setState(() => _dragPx += details.primaryDelta ?? 0);
+              },
+              onHorizontalDragEnd: (details) =>
+                  _finishDrag(details.primaryVelocity ?? 0, itemWidth),
+              onHorizontalDragCancel: () => setState(() {
+                _dragging = false;
+                _dragPx = 0;
+              }),
+              child: Stack(
+                children: [
+                  AnimatedPositioned(
+                    duration: _dragging
+                        ? Duration.zero
+                        : const Duration(milliseconds: 420),
+                    curve: Curves.easeOutCubic,
+                    left: 6 + pos * itemWidth,
+                    top: 6,
+                    bottom: 6,
+                    width: itemWidth,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                    ),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+                  Row(
                     children: [
-                      Icon(
-                        i == index ? items[i].selectedIcon : items[i].icon,
-                        size: 23,
-                        color: i == index ? scheme.onPrimary : scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        items[i].label,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: i == index ? FontWeight.w800 : FontWeight.w600,
-                          color: i == index ? scheme.onPrimary : scheme.onSurfaceVariant,
+                      for (var i = 0; i < widget.items.length; i++)
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => _onTap(i),
+                            child: _NavTile(
+                              item: widget.items[i],
+                              selected: i == widget.index,
+                            ),
+                          ),
                         ),
-                      ),
                     ],
                   ),
-                ),
+                ],
               ),
-            ),
-        ],
+            );
+          }
+
+          final listenable = widget.position;
+          if (listenable == null) {
+            return buildWithBase(widget.index.toDouble());
+          }
+          return ValueListenableBuilder<double>(
+            valueListenable: listenable,
+            builder: (context, value, _) => buildWithBase(value),
+          );
+        },
       ),
     );
   }
 }
 
-class GlassSideNav extends StatelessWidget {
+class _NavTile extends StatelessWidget {
+  const _NavTile({required this.item, required this.selected});
+
+  final GlassNavItem item;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        AnimatedScale(
+          scale: selected ? 1.08 : 1.0,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutBack,
+          child: Icon(
+            selected ? item.selectedIcon : item.icon,
+            size: 23,
+            color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          item.label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+            color: selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 宽屏侧边导航（同样支持上下拖动切换）。
+class GlassSideNav extends StatefulWidget {
   const GlassSideNav({
     super.key,
     required this.index,
@@ -99,69 +195,101 @@ class GlassSideNav extends StatelessWidget {
   final List<GlassNavItem> items;
 
   @override
+  State<GlassSideNav> createState() => _GlassSideNavState();
+}
+
+class _GlassSideNavState extends State<GlassSideNav> {
+  static const double _itemHeight = 72;
+  bool _dragging = false;
+  double _dragPx = 0;
+  double _startPos = 0;
+
+  void _onTap(int i) {
+    if (i == widget.index) return;
+    HapticFeedback.selectionClick();
+    widget.onChanged(i);
+  }
+
+  void _finishDrag(double velocity) {
+    final raw = _startPos + _dragPx / _itemHeight + (velocity.abs() > 600 ? velocity.sign * 0.35 : 0);
+    final target = raw.round().clamp(0, widget.items.length - 1);
+    setState(() {
+      _dragging = false;
+      _dragPx = 0;
+    });
+    if (target != widget.index) {
+      HapticFeedback.selectionClick();
+      widget.onChanged(target);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Glass(
-      borderRadius: 34,
-      blur: 24,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.12),
-          blurRadius: 28,
-          offset: const Offset(0, 10),
-        ),
-      ],
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => onChanged(i),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 280),
-                  curve: Curves.easeOutBack,
-                  width: 68,
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
-                    color: i == index ? scheme.primary : Colors.transparent,
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: i == index
-                        ? [
-                            BoxShadow(
-                              color: scheme.primary.withValues(alpha: 0.32),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        i == index ? items[i].selectedIcon : items[i].icon,
-                        size: 23,
-                        color: i == index ? scheme.onPrimary : scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        items[i].label,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: i == index ? FontWeight.w800 : FontWeight.w600,
-                          color: i == index ? scheme.onPrimary : scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
+    final totalHeight = 24 + _itemHeight * widget.items.length;
+    final pos = (_dragging ? _startPos + _dragPx / _itemHeight : widget.index.toDouble())
+        .clamp(0.0, (widget.items.length - 1).toDouble());
+    return Container(
+      width: 78,
+      height: totalHeight,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.97),
+        borderRadius: BorderRadius.circular(36),
+        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+      ),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onVerticalDragStart: (_) {
+          setState(() {
+            _dragging = true;
+            _dragPx = 0;
+            _startPos = widget.index.toDouble();
+          });
+          HapticFeedback.selectionClick();
+        },
+        onVerticalDragUpdate: (details) {
+          setState(() => _dragPx += details.primaryDelta ?? 0);
+        },
+        onVerticalDragEnd: (details) => _finishDrag(details.primaryVelocity ?? 0),
+        onVerticalDragCancel: () => setState(() {
+          _dragging = false;
+          _dragPx = 0;
+        }),
+        child: Stack(
+          children: [
+            AnimatedPositioned(
+              duration: _dragging ? Duration.zero : const Duration(milliseconds: 420),
+              curve: Curves.easeOutCubic,
+              left: 6,
+              right: 6,
+              top: 12 + pos * _itemHeight,
+              height: _itemHeight - 8,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(28),
                 ),
               ),
             ),
-        ],
+            Column(
+              children: [
+                const SizedBox(height: 12),
+                for (var i = 0; i < widget.items.length; i++)
+                  SizedBox(
+                    height: _itemHeight,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _onTap(i),
+                      child: _NavTile(
+                        item: widget.items[i],
+                        selected: i == widget.index,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

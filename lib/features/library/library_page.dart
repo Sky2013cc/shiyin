@@ -17,7 +17,7 @@ class LibraryPage extends ConsumerStatefulWidget {
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
-class _LibraryPageState extends ConsumerState<LibraryPage> {
+class _LibraryPageState extends ConsumerState<LibraryPage> with AutomaticKeepAliveClientMixin<LibraryPage> {
   Future<List<FavoriteFolder>>? _foldersFuture;
 
   @override
@@ -31,7 +31,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   }
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final session = ref.watch(sessionControllerProvider);
     final scheme = Theme.of(context).colorScheme;
     ref.listen(sessionControllerProvider, (previous, next) {

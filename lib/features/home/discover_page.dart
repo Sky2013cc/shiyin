@@ -14,7 +14,7 @@ class DiscoverPage extends ConsumerStatefulWidget {
   ConsumerState<DiscoverPage> createState() => _DiscoverPageState();
 }
 
-class _DiscoverPageState extends ConsumerState<DiscoverPage> {
+class _DiscoverPageState extends ConsumerState<DiscoverPage> with AutomaticKeepAliveClientMixin<DiscoverPage> {
   late Future<List<HomeSection>> _future;
 
   @override
@@ -33,7 +33,11 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> {
   }
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: Colors.transparent,

@@ -11,6 +11,7 @@ import '../../state/providers.dart';
 import '../../ui/ambient_background.dart';
 import '../../ui/glass.dart';
 import '../effects/effects_controller.dart';
+import 'ai_quota_chip.dart';
 
 class AiTuningPage extends ConsumerStatefulWidget {
   const AiTuningPage({super.key, required this.track});
@@ -25,6 +26,7 @@ class _AiTuningPageState extends ConsumerState<AiTuningPage>
     with SingleTickerProviderStateMixin {
   late final AnimationController _orb;
   late Future<AiTuning> _future;
+  int _quotaTick = 0;
 
   @override
   void initState() {
@@ -42,8 +44,14 @@ class _AiTuningPageState extends ConsumerState<AiTuningPage>
     super.dispose();
   }
 
-  Future<AiTuning> _analyze({bool force = false}) {
-    return ref.read(aiTuningServiceProvider).analyze(widget.track, force: force);
+  Future<AiTuning> _analyze({bool force = false}) async {
+    try {
+      return await ref
+          .read(aiTuningServiceProvider)
+          .analyze(widget.track, force: force);
+    } finally {
+      if (mounted) setState(() => _quotaTick++);
+    }
   }
 
   Future<void> _apply(AiTuning tuning) async {
@@ -404,6 +412,8 @@ class _AiTuningPageState extends ConsumerState<AiTuningPage>
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              AiQuotaChip(tick: _quotaTick),
             ],
           ),
         ),

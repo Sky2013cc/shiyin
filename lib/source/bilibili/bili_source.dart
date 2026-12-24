@@ -43,7 +43,7 @@ class BiliSource implements MusicSource {
       };
 
   @override
-  Future<List<Track>> search(String query, {int page = 1}) async {
+  Future<List<Track>> search(String query, {int page = 1, int? tids, String? order}) async {
     final json = await client.getJson(
       '/x/web-interface/wbi/search/type',
       query: {
@@ -51,6 +51,8 @@ class BiliSource implements MusicSource {
         'keyword': query,
         'page': page,
         'page_size': 20,
+        if (tids != null) 'tids': tids,
+        if (order != null) 'order': order,
       },
       wbi: true,
     );
@@ -80,24 +82,50 @@ class BiliSource implements MusicSource {
 
   @override
   Future<List<HomeSection>> homeSections() async {
-    const sections = <int, String>{
-      3: '音乐区热门',
-      28: '原创音乐',
-      31: '翻唱',
-      59: '演奏',
-    };
-    final result = <HomeSection>[];
-    for (final entry in sections.entries) {
-      final tracks = await _ranking(entry.key);
-      if (tracks.isNotEmpty) {
-        result.add(HomeSection(
-          id: 'rank_${entry.key}',
-          title: entry.value,
-          tracks: tracks,
-        ));
-      }
+    // ranking/v2 现在只接受 rid=3（音乐主区），子分区 28/31/59 会返回
+    // -400 请求错误；子分区改用带 tids 的 WBI 搜索。
+    final sections = await Future.wait<HomeSection?>([
+      _safeSection('rank_3', '音乐区热门', () async {
+        try {
+          return await _ranking(3);
+        } catch (_) {
+          return _sectionBySearch('音乐', tids: 3, order: 'click');
+        }
+      }),
+      _safeSection('tid_28', '原创音乐',
+          () => _sectionBySearch('原创音乐', tids: 28, order: 'click')),
+      _safeSection('tid_31', '翻唱',
+          () => _sectionBySearch('翻唱', tids: 31, order: 'click')),
+      _safeSection('tid_59', '演奏',
+          () => _sectionBySearch('演奏', tids: 59, order: 'click')),
+    ]);
+    final result = sections.whereType<HomeSection>().toList();
+    if (result.isEmpty) {
+      throw const BiliApiException(-1, '暂时无法获取 B 站音乐内容，稍后再试');
     }
     return result;
+  }
+
+  Future<HomeSection?> _safeSection(
+    String id,
+    String title,
+    Future<List<Track>> Function() loader,
+  ) async {
+    try {
+      final tracks = await loader();
+      if (tracks.isEmpty) return null;
+      return HomeSection(id: id, title: title, tracks: tracks);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<Track>> _sectionBySearch(
+    String keyword, {
+    required int tids,
+    String order = 'click',
+  }) {
+    return search(keyword, tids: tids, order: order);
   }
 
   Future<List<Track>> _ranking(int rid) async {

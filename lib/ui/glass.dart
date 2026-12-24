@@ -1,6 +1,8 @@
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+/// Material 3 Expressive 表面卡片（保留旧类名，内部改为纯色 tonal 表面 +
+/// 原生水波纹 + 轻触反馈，去掉毛玻璃与渐变）。
 class Glass extends StatelessWidget {
   const Glass({
     super.key,
@@ -29,43 +31,30 @@ class Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final alpha = opacity ?? (dark ? 1.0 : 1.0);
-    final top = Colors.white.withValues(alpha: (dark ? 0.13 : 0.62) * alpha);
-    final bottom = Colors.white.withValues(alpha: (dark ? 0.04 : 0.30) * alpha);
-    Widget content = ClipRRect(
-      borderRadius: BorderRadius.circular(borderRadius),
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surfaceContainerLow.withValues(alpha: 0.95),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(borderRadius),
+        side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.55)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap == null
+            ? null
+            : () {
+                HapticFeedback.lightImpact();
+                onTap!();
+              },
+        splashColor: scheme.primary.withValues(alpha: 0.12),
+        highlightColor: scheme.primary.withValues(alpha: 0.05),
         child: Container(
           width: width,
           height: height,
           padding: padding,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(borderRadius),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [top, bottom],
-            ),
-            border: border ??
-                Border.all(
-                  color: Colors.white.withValues(alpha: dark ? 0.16 : 0.65),
-                  width: 1.2,
-                ),
-            boxShadow: boxShadow,
-          ),
           child: child,
         ),
       ),
     );
-    if (onTap != null) {
-      content = GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: content,
-      );
-    }
-    return content;
   }
 }

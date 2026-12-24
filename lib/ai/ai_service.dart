@@ -65,6 +65,43 @@ class AiTerms {
   }
 }
 
+class AiQuota {
+  final bool unlimited;
+  final double limit;
+  final double used;
+  final double remaining;
+  final String? resetAt;
+  final double inputPerMillion;
+  final double outputPerMillion;
+  final double cachedPerMillion;
+
+  const AiQuota({
+    this.unlimited = false,
+    this.limit = 0,
+    this.used = 0,
+    this.remaining = 0,
+    this.resetAt,
+    this.inputPerMillion = 20,
+    this.outputPerMillion = 80,
+    this.cachedPerMillion = 2,
+  });
+
+  factory AiQuota.fromJson(Map<String, dynamic> json) {
+    final pricing = json['pricing'];
+    double numOf(dynamic v, double fallback) => v is num ? v.toDouble() : fallback;
+    return AiQuota(
+      unlimited: json['unlimited'] == true,
+      limit: numOf(json['limit'], 0),
+      used: numOf(json['used'], 0),
+      remaining: numOf(json['remaining'], 0),
+      resetAt: json['resetAt'] as String?,
+      inputPerMillion: pricing is Map ? numOf(pricing['inputPerMillion'], 20) : 20,
+      outputPerMillion: pricing is Map ? numOf(pricing['outputPerMillion'], 80) : 80,
+      cachedPerMillion: pricing is Map ? numOf(pricing['cachedPerMillion'], 2) : 2,
+    );
+  }
+}
+
 /// 统一 AI 网关：任何 AI 功能都必须先阅读使用要求、向服务器注册密钥，
 /// 密钥只保存在本机安全存储（flutter_secure_storage）中。
 class AiService {
@@ -94,9 +131,11 @@ class AiService {
   String? _key;
   String? _termsVersion;
   String? _acceptedAt;
+  AiQuota? _lastQuota;
   bool _restored = false;
 
   bool get hasKey => _key != null && _key!.isNotEmpty;
+  AiQuota? get lastQuota => _lastQuota;
   String get key => _key ?? '';
   String? get termsVersion => _termsVersion;
   String? get acceptedAt => _acceptedAt;
@@ -223,7 +262,7 @@ class AiService {
       throw const AiException('本地密钥已失效，请在设置中重新阅读使用要求并注册');
     }
     if (resp.statusCode == 429) {
-      throw const AiException('请求过于频繁，请稍后再试');
+      throw AiException(_messageOf(resp, '请求过于频繁，请稍后再试'));
     }
     if (resp.statusCode != 200) {
       throw AiException(_messageOf(resp, 'AI 服务返回错误（${resp.statusCode}）'));
@@ -243,7 +282,34 @@ class AiService {
     if (content == null || content.trim().isEmpty) {
       throw const AiException('AI 没有返回内容，请重试');
     }
+    _refreshQuotaSilently();
     return content.trim();
+  }
+
+  Future<AiQuota> fetchQuota() async {
+    await restore();
+    if (!hasKey) throw const AiException('尚未注册 AI 服务密钥');
+    Response<dynamic> resp;
+    try {
+      resp = await _dio.get(
+        '/v1/ai/quota',
+        options: Options(headers: {'Authorization': 'Bearer $key'}),
+      );
+    } catch (_) {
+      throw const AiException('无法获取今日 AI 点数');
+    }
+    if (resp.statusCode != 200) {
+      throw AiException(_messageOf(resp, '获取今日 AI 点数失败（${resp.statusCode}）'));
+    }
+    final data = resp.data;
+    if (data is! Map) throw const AiException('AI 点数格式异常');
+    final quota = AiQuota.fromJson(Map<String, dynamic>.from(data));
+    _lastQuota = quota;
+    return quota;
+  }
+
+  void _refreshQuotaSilently() {
+    fetchQuota().catchError((_) => _lastQuota ?? const AiQuota());
   }
 
   String _messageOf(Response<dynamic> resp, String fallback) {

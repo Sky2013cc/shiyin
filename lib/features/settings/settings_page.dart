@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../state/providers.dart';
 import '../../ui/ambient_background.dart';
 import '../../ui/glass.dart';
+import '../ai/ai_quota_chip.dart';
 import '../ai/ai_terms_page.dart';
 import '../effects/effects_page.dart';
 
@@ -85,6 +86,32 @@ class SettingsPage extends ConsumerWidget {
                               spacing: 12,
                               runSpacing: 10,
                               children: [
+                                GestureDetector(
+                                  onTap: () => themeCtrl.setDynamicColor(true),
+                                  child: Container(
+                                    width: 38,
+                                    height: 38,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: SweepGradient(colors: [
+                                        scheme.primary,
+                                        scheme.tertiary,
+                                        scheme.secondary,
+                                        scheme.primary,
+                                      ]),
+                                      border: Border.all(
+                                        color: themeSettings.dynamicColor
+                                            ? scheme.onSurface
+                                            : Colors.transparent,
+                                        width: 3,
+                                      ),
+                                    ),
+                                    child: themeSettings.dynamicColor
+                                        ? Icon(Icons.check_rounded,
+                                            color: scheme.onPrimary, size: 20)
+                                        : null,
+                                  ),
+                                ),
                                 for (final seed in _seeds)
                                   GestureDetector(
                                     onTap: () => themeCtrl.setSeed(seed),
@@ -95,19 +122,30 @@ class SettingsPage extends ConsumerWidget {
                                         shape: BoxShape.circle,
                                         color: Color(seed),
                                         border: Border.all(
-                                          color: themeSettings.seedValue == seed
+                                          color: !themeSettings.dynamicColor &&
+                                                  themeSettings.seedValue == seed
                                               ? scheme.onSurface
                                               : Colors.transparent,
                                           width: 3,
                                         ),
                                       ),
-                                      child: themeSettings.seedValue == seed
+                                      child: !themeSettings.dynamicColor &&
+                                              themeSettings.seedValue == seed
                                           ? const Icon(Icons.check_rounded,
                                               color: Colors.white, size: 20)
                                           : null,
                                     ),
                                   ),
                               ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              themeSettings.dynamicColor
+                                  ? '已跟随系统壁纸取色（Material You）；点击色块可改用固定主题色'
+                                  : '正在使用固定主题色；点击最左侧色环可跟随系统壁纸',
+                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSurfaceVariant,
+                                  ),
                             ),
                           ],
                         ),
@@ -387,6 +425,13 @@ class _AiServiceCardState extends ConsumerState<_AiServiceCard> {
                 ),
           ),
           const SizedBox(height: 10),
+          if (_hasKey) ...[
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: AiQuotaChip(),
+            ),
+            const SizedBox(height: 10),
+          ],
           Row(
             children: [
               OutlinedButton(

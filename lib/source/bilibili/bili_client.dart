@@ -24,6 +24,7 @@ class BiliClient {
   BiliSession session = BiliSession.empty;
   String _imgKey = '';
   String _subKey = '';
+  String _anonCookie = '';
 
   static const String desktopUa =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -42,8 +43,44 @@ class BiliClient {
       'Origin': 'https://www.bilibili.com',
       'Accept': 'application/json, text/plain, */*',
     };
-    if (session.cookie.isNotEmpty) map['Cookie'] = session.cookie;
+    final cookie = _mergedCookie();
+    if (cookie.isNotEmpty) map['Cookie'] = cookie;
     return map;
+  }
+
+  String _mergedCookie() {
+    final sessionCookie = session.cookie;
+    if (sessionCookie.contains('buvid3=') || _anonCookie.isEmpty) {
+      return sessionCookie;
+    }
+    if (sessionCookie.isEmpty) return _anonCookie;
+    return '$sessionCookie; $_anonCookie';
+  }
+
+  /// B 站部分接口（如音乐区排行）对没有 buvid3/buvid4 指纹的请求会返回
+  /// -352 风控或 -400 请求错误，匿名指纹可从 finger/spi 获取。
+  Future<void> _ensureAnonCookie() async {
+    if (_anonCookie.isNotEmpty || session.cookie.contains('buvid3=')) return;
+    try {
+      final resp = await _dio.get<dynamic>(
+        'https://api.bilibili.com/x/frontend/finger/spi',
+        options: Options(headers: {
+          'User-Agent': desktopUa,
+          'Referer': 'https://www.bilibili.com/',
+          'Accept': 'application/json, text/plain, */*',
+        }),
+      );
+      final data = resp.data is Map ? (resp.data as Map)['data'] : null;
+      if (data is Map) {
+        final b3 = data['b_3'] as String? ?? '';
+        final b4 = data['b_4'] as String? ?? '';
+        final parts = <String>[];
+        if (b3.isNotEmpty) parts.add('buvid3=$b3');
+        if (b4.isNotEmpty) parts.add('buvid4=${Uri.encodeComponent(b4)}');
+        parts.add('b_nut=${DateTime.now().millisecondsSinceEpoch ~/ 1000}');
+        _anonCookie = parts.join('; ');
+      }
+    } catch (_) {}
   }
 
   Future<Response<dynamic>> getRaw(
@@ -53,6 +90,7 @@ class BiliClient {
     Map<String, dynamic>? extraHeaders,
   }) async {
     var q = <String, dynamic>{...?query};
+    await _ensureAnonCookie();
     if (wbi) {
       await _ensureWbiKeys();
       q = BiliWbiSigner.sign(q, imgKey: _imgKey, subKey: _subKey);
@@ -73,14 +111,21 @@ class BiliClient {
     if (data is Map) {
       json = Map<String, dynamic>.from(data);
     } else if (data is String) {
-      final decoded = jsonDecode(data);
-      json = Map<String, dynamic>.from(decoded as Map);
+      try {
+        final decoded = jsonDecode(data);
+        json = Map<String, dynamic>.from(decoded as Map);
+      } catch (_) {
+        throw BiliApiException(response.statusCode ?? -1, 'HTTP ${response.statusCode ?? 'error'}');
+      }
     } else {
-      throw const BiliApiException(-1, 'Unexpected response format');
+      throw BiliApiException(response.statusCode ?? -1, 'Unexpected response format');
     }
     final code = (json['code'] as num?)?.toInt() ?? -1;
     if (code != 0) {
       throw BiliApiException(code, json['message'] as String? ?? 'Request failed');
+    }
+    if ((response.statusCode ?? 200) >= 400) {
+      throw BiliApiException(response.statusCode ?? -1, 'HTTP ${response.statusCode}');
     }
     return json;
   }

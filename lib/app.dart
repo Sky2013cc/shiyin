@@ -1,5 +1,8 @@
+import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'core/models/track.dart';
 import 'features/home/discover_page.dart';
 import 'features/library/library_page.dart';
@@ -19,13 +22,34 @@ class ShiyinApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final themeSettings = ref.watch(themeControllerProvider);
     final seed = Color(themeSettings.seedValue);
-    return MaterialApp(
-      title: '拾音',
-      debugShowCheckedModeBanner: false,
-      theme: ShiyinTheme.light(seed),
-      darkTheme: ShiyinTheme.dark(seed),
-      themeMode: themeSettings.mode,
-      home: const HomeShell(),
+    return DynamicColorBuilder(
+      builder: (lightDynamic, darkDynamic) {
+        final dynamicOn = themeSettings.dynamicColor;
+        return MaterialApp(
+          title: '拾音',
+          debugShowCheckedModeBanner: false,
+          theme: ShiyinTheme.light(seed, dynamicOn ? lightDynamic : null),
+          darkTheme: ShiyinTheme.dark(seed, dynamicOn ? darkDynamic : null),
+          themeMode: themeSettings.mode,
+          builder: (context, child) {
+            final dark = Theme.of(context).brightness == Brightness.dark;
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness:
+                    dark ? Brightness.light : Brightness.dark,
+                systemNavigationBarColor: Colors.transparent,
+                systemNavigationBarIconBrightness:
+                    dark ? Brightness.light : Brightness.dark,
+                systemNavigationBarDividerColor: Colors.transparent,
+                systemNavigationBarContrastEnforced: false,
+              ),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
+          home: const HomeShell(),
+        );
+      },
     );
   }
 }
@@ -38,6 +62,8 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
+  final PageController _pageController = PageController();
+  final ValueNotifier<double> _pagePosition = ValueNotifier<double>(0);
   int _index = 0;
 
   static const _pages = <Widget>[
@@ -55,6 +81,58 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _pageController.addListener(_onPageScroll);
+  }
+
+  @override
+  void dispose() {
+    _pageController.removeListener(_onPageScroll);
+    _pageController.dispose();
+    _pagePosition.dispose();
+    super.dispose();
+  }
+
+  void _onPageScroll() {
+    if (!_pageController.hasClients) return;
+    final page = _pageController.page;
+    if (page != null) {
+      _pagePosition.value =
+          page.clamp(0.0, (_pages.length - 1).toDouble()).toDouble();
+    }
+  }
+
+  void _goTo(int i) {
+    if (i < 0 || i >= _pages.length) return;
+    if (i != _index) {
+      HapticFeedback.selectionClick();
+      setState(() => _index = i);
+    }
+    _pageController.animateToPage(
+      i,
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  Widget _buildPager() {
+    return PageView(
+      controller: _pageController,
+      physics: const ClampingScrollPhysics(),
+      onPageChanged: (i) => setState(() => _index = i),
+      children: [
+        for (var i = 0; i < _pages.length; i++)
+          _TabCard(
+            index: i,
+            controller: _pageController,
+            child: _pages[i],
+          ),
+      ],
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final player = ref.watch(playerControllerProvider);
     final track = player.currentTrack;
@@ -63,7 +141,6 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       body: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 720;
-          final content = IndexedStack(index: _index, children: _pages);
           return Stack(
             children: [
               const Positioned.fill(child: AmbientBackground()),
@@ -75,7 +152,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                             padding: const EdgeInsets.fromLTRB(14, 12, 0, 14),
                             child: GlassSideNav(
                               index: _index,
-                              onChanged: (i) => setState(() => _index = i),
+                              onChanged: _goTo,
                               items: _navItems,
                             ),
                           ),
@@ -85,8 +162,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                                 Expanded(
                                   child: Center(
                                     child: ConstrainedBox(
-                                      constraints: const BoxConstraints(maxWidth: 1040),
-                                      child: content,
+                                      constraints:
+                                          const BoxConstraints(maxWidth: 1040),
+                                      child: _buildPager(),
                                     ),
                                   ),
                                 ),
@@ -95,11 +173,12 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                                     padding: const EdgeInsets.fromLTRB(24, 0, 24, 0),
                                     child: Center(
                                       child: ConstrainedBox(
-                                        constraints: const BoxConstraints(maxWidth: 720),
+                                        constraints:
+                                            const BoxConstraints(maxWidth: 720),
                                         child: _MiniPlayer(
                                           track: track,
                                           playing: player.playing,
-                                          onOpen: () => setState(() => _index = 3),
+                                          onOpen: () => _goTo(3),
                                         ),
                                       ),
                                     ),
@@ -112,22 +191,40 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                       )
                     : Column(
                         children: [
-                          Expanded(child: content),
-                          if (track != null && _index != 3)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                              child: _MiniPlayer(
-                                track: track,
-                                playing: player.playing,
-                                onOpen: () => setState(() => _index = 3),
+                          Expanded(child: _buildPager()),
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 260),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: (child, animation) =>
+                                SizeTransition(
+                              sizeFactor: animation,
+                              axisAlignment: -1,
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
                               ),
                             ),
+                            child: track != null && _index != 3
+                                ? Padding(
+                                    key: ValueKey('mini-${track.id}'),
+                                    padding:
+                                        const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                                    child: _MiniPlayer(
+                                      track: track,
+                                      playing: player.playing,
+                                      onOpen: () => _goTo(3),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(key: ValueKey('mini-none')),
+                          ),
                           Padding(
                             padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                             child: GlassNavBar(
                               index: _index,
-                              onChanged: (i) => setState(() => _index = i),
+                              onChanged: _goTo,
                               items: _navItems,
+                              position: _pagePosition,
                             ),
                           ),
                         ],
@@ -137,6 +234,43 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           );
         },
       ),
+    );
+  }
+}
+
+/// PageView 单项：左右滑动时轻微缩放 + 淡出，形成「卡片切换」的层次感。
+class _TabCard extends StatelessWidget {
+  const _TabCard({
+    required this.index,
+    required this.controller,
+    required this.child,
+  });
+
+  final int index;
+  final PageController controller;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: controller,
+      child: child,
+      builder: (context, child) {
+        double page = index.toDouble();
+        if (controller.hasClients && controller.position.haveDimensions) {
+          page = controller.page ?? page;
+        }
+        final delta = (page - index).abs().clamp(0.0, 1.0);
+        final scale = 1.0 - delta * 0.055;
+        final opacity = (1.0 - delta * 0.45).clamp(0.55, 1.0);
+        return Opacity(
+          opacity: opacity,
+          child: Transform.scale(
+            scale: scale,
+            child: child,
+          ),
+        );
+      },
     );
   }
 }
@@ -158,16 +292,8 @@ class _MiniPlayer extends ConsumerWidget {
     final controller = ref.read(playerControllerProvider.notifier);
     return Glass(
       borderRadius: 26,
-      blur: 24,
-      onTap: onOpen,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      boxShadow: [
-        BoxShadow(
-          color: Colors.black.withValues(alpha: 0.10),
-          blurRadius: 24,
-          offset: const Offset(0, 8),
-        ),
-      ],
+      onTap: onOpen,
       child: Row(
         children: [
           ClipRRect(

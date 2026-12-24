@@ -12,7 +12,7 @@ class SearchPage extends ConsumerStatefulWidget {
   ConsumerState<SearchPage> createState() => _SearchPageState();
 }
 
-class _SearchPageState extends ConsumerState<SearchPage> {
+class _SearchPageState extends ConsumerState<SearchPage> with AutomaticKeepAliveClientMixin<SearchPage> {
   final TextEditingController _controller = TextEditingController();
   final List<Track> _tracks = [];
   bool _loading = false;
@@ -76,7 +76,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   }
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
   Widget build(BuildContext context) {
+    super.build(context);
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       backgroundColor: Colors.transparent,

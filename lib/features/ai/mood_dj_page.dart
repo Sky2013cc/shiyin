@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/models/track.dart';
@@ -7,6 +8,7 @@ import '../../state/providers.dart';
 import '../../ui/ambient_background.dart';
 import '../../ui/glass.dart';
 import 'ai_gate.dart';
+import 'ai_quota_chip.dart';
 import 'mood_dj_service.dart';
 
 class MoodDjPage extends ConsumerStatefulWidget {
@@ -22,6 +24,7 @@ class _MoodDjPageState extends ConsumerState<MoodDjPage> {
   MoodPlaylist? _playlist;
   bool _loading = false;
   String? _error;
+  int _quotaTick = 0;
 
   @override
   void dispose() {
@@ -46,12 +49,14 @@ class _MoodDjPageState extends ConsumerState<MoodDjPage> {
       setState(() {
         _playlist = playlist;
         _loading = false;
+        _quotaTick++;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _error = e.toString();
+        _quotaTick++;
       });
     }
   }
@@ -153,6 +158,11 @@ class _MoodDjPageState extends ConsumerState<MoodDjPage> {
                             style: TextStyle(color: scheme.error, fontSize: 13),
                           ),
                         ),
+                      const SizedBox(height: 10),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: AiQuotaChip(tick: _quotaTick),
+                      ),
                       if (playlist != null) ...[
                         const SizedBox(height: 22),
                         _PlaylistHeader(
@@ -204,7 +214,7 @@ class _MoodDjPageState extends ConsumerState<MoodDjPage> {
   }
 }
 
-class _MoodChip extends StatelessWidget {
+class _MoodChip extends StatefulWidget {
   const _MoodChip({required this.label, required this.selected, this.onTap});
 
   final String label;
@@ -212,29 +222,57 @@ class _MoodChip extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<_MoodChip> createState() => _MoodChipState();
+}
+
+class _MoodChipState extends State<_MoodChip> {
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final selected = widget.selected;
     return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected
-              ? scheme.primary.withValues(alpha: 0.10)
-              : scheme.surface.withValues(alpha: 0.30),
-          borderRadius: BorderRadius.circular(21),
-          border: Border.all(
-            color: selected ? scheme.primary : scheme.outlineVariant.withValues(alpha: 0.7),
-            width: selected ? 1.6 : 1,
+      behavior: HitTestBehavior.opaque,
+      onTapDown: widget.onTap == null
+          ? null
+          : (_) => setState(() => _pressed = true),
+      onTapUp: widget.onTap == null
+          ? null
+          : (_) => setState(() => _pressed = false),
+      onTapCancel: widget.onTap == null
+          ? null
+          : () => setState(() => _pressed = false),
+      onTap: widget.onTap == null
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              widget.onTap!();
+            },
+      child: AnimatedScale(
+        scale: _pressed ? 0.95 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            color: selected
+                ? scheme.primary.withValues(alpha: 0.10)
+                : scheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(21),
+            border: Border.all(
+              color: selected ? scheme.primary : scheme.outlineVariant.withValues(alpha: 0.7),
+              width: selected ? 1.6 : 1,
+            ),
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            color: selected ? scheme.primary : scheme.onSurfaceVariant,
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
           ),
         ),
       ),

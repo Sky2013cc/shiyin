@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../state/player_controller.dart';
 import '../../state/providers.dart';
@@ -20,6 +21,7 @@ class EffectsPage extends ConsumerWidget {
     final currentTrack = ref.watch(playerControllerProvider.select((p) => p.currentTrack));
 
     Future<void> applySelection(Future<void> Function() action) async {
+      HapticFeedback.lightImpact();
       await action();
       await ref.read(playerControllerProvider.notifier).applyEffectFilter(AfFilterBus.current);
     }
