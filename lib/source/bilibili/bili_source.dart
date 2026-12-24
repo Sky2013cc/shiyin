@@ -5,6 +5,7 @@ import '../../core/models/track.dart';
 import '../../core/source/source_api.dart';
 import '../../core/util/title_parser.dart';
 import 'bili_client.dart';
+import 'bili_user.dart';
 
 class _AudioCandidate {
   final String url;
@@ -75,6 +76,8 @@ class BiliSource implements MusicSource {
         duration: parseDurationText(m['duration'] as String?),
         bvid: bvid,
         page: 1,
+        rawTitle: rawTitle,
+        uploader: author,
       ));
     }
     return tracks;
@@ -153,6 +156,8 @@ class BiliSource implements MusicSource {
         duration: durationSec == null ? null : Duration(seconds: durationSec),
         bvid: bvid,
         page: 1,
+        rawTitle: rawTitle,
+        uploader: author,
       ));
     }
     return tracks;
@@ -212,9 +217,53 @@ class BiliSource implements MusicSource {
         duration: durationSec == null ? null : Duration(seconds: durationSec),
         bvid: bvid,
         page: 1,
+        rawTitle: rawTitle,
+        uploader: author,
       ));
     }
     return tracks;
+  }
+
+  /// 当前登录账号的头像、昵称、大会员状态。
+  Future<BiliUserInfo> fetchUserInfo() async {
+    if (!client.session.isLoggedIn) {
+      throw const BiliApiException(-101, '未登录 B 站账号');
+    }
+    final json = await client.getJson('/x/web-interface/nav');
+    final data = _map(json['data']);
+    if (data['isLogin'] == false) {
+      throw const BiliApiException(-101, 'B 站登录已过期，请重新扫码登录');
+    }
+    final level = _map(data['level_info']);
+    return BiliUserInfo(
+      mid: (data['mid'] as num?)?.toInt() ?? 0,
+      name: data['uname'] as String? ?? '',
+      face: _fixUrl(data['face'] as String?) ?? '',
+      level: (level['current_level'] as num?)?.toInt() ?? 0,
+      vipType: (data['vipType'] as num?)?.toInt() ?? 0,
+      vipStatus: (data['vipStatus'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// 把曲目加入 B 站收藏夹（需要登录，带 csrf）。
+  Future<void> addToFavorite(Track track, String folderId) async {
+    if (!client.session.isLoggedIn) {
+      throw const BiliApiException(-101, '请先登录 B 站账号');
+    }
+    final ids = await _resolveIds(track);
+    if (ids.aid == 0) {
+      throw const BiliApiException(-1, '无法获取视频 aid');
+    }
+    await client.postForm(
+      '/x/v3/fav/resource/deal',
+      data: {
+        'rid': ids.aid,
+        'type': 2,
+        'add_media_ids': folderId,
+        'del_media_ids': '',
+        'csrf': client.session.biliJct,
+      },
+    );
   }
 
   Future<({int aid, int cid, String? part})> _resolveIds(Track track) async {
@@ -244,6 +293,59 @@ class BiliSource implements MusicSource {
 
   @override
   Future<StreamInfo> resolveStream(Track track, {String? qualityPreference}) async {
+    final candidates = await _resolveCandidates(track);
+    final pref = qualityPreference ?? preferredQuality;
+    if (pref.startsWith('id:')) {
+      final wantId = int.tryParse(pref.substring(3)) ?? 0;
+      final exact = candidates.where((c) => c.qualityId == wantId).toList();
+      if (exact.isNotEmpty) {
+        return _toStream(exact.first);
+      }
+    }
+    candidates.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
+    _AudioCandidate chosen = candidates.first;
+    if (pref == 'hires' || pref == 'high') {
+      final lossless = candidates.where((c) => c.isLossless).toList();
+      if (lossless.isNotEmpty) chosen = lossless.first;
+    } else if (pref == 'standard') {
+      final normal = candidates.where((c) => !c.isLossless).toList();
+      if (normal.isNotEmpty) chosen = normal.last;
+    }
+    return _toStream(chosen);
+  }
+
+  @override
+  Future<List<StreamInfo>> availableStreams(Track track) async {
+    final candidates = await _resolveCandidates(track);
+    candidates.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
+    // 同一 qualityId 可能有多个 codec，只保留带宽最高的一个
+    final seen = <int>{};
+    final out = <StreamInfo>[];
+    for (final c in candidates) {
+      if (!seen.add(c.qualityId)) continue;
+      out.add(_toStream(c));
+    }
+    return out;
+  }
+
+  StreamInfo _toStream(_AudioCandidate chosen) {
+    final ext = chosen.isLossless ? '.flac' : '.m4a';
+    return StreamInfo(
+      url: chosen.url,
+      backupUrls: chosen.backups,
+      headers: _playbackHeaders(),
+      bandwidth: chosen.bandwidth,
+      qualityId: chosen.qualityId,
+      qualityLabel: _qualityLabel(chosen.qualityId),
+      expiresAt: DateTime.now().add(const Duration(minutes: 20)),
+      codecs: chosen.codecs,
+      mimeType: chosen.mimeType,
+      extension: ext,
+    );
+  }
+
+  /// 只取 DASH 音频流（不下载视频轨，省流量），返回所有可用音质。
+  Future<List<_AudioCandidate>> _resolveCandidates(Track track) async {
     final ids = await _resolveIds(track);
     if (ids.cid == 0) {
       throw const BiliApiException(-1, '无法获取视频 cid');
@@ -270,28 +372,7 @@ class BiliSource implements MusicSource {
     if (candidates.isEmpty) {
       throw const BiliApiException(-1, '没有可用的音频流（可能是付费/充电专属视频）');
     }
-    candidates.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
-    _AudioCandidate chosen = candidates.first;
-    if (preferredQuality == 'hires') {
-      final lossless = candidates.where((c) => c.isLossless).toList();
-      if (lossless.isNotEmpty) chosen = lossless.first;
-    } else if (preferredQuality == 'standard') {
-      final normal = candidates.where((c) => !c.isLossless).toList();
-      if (normal.isNotEmpty) chosen = normal.first;
-    }
-    final ext = chosen.isLossless ? '.flac' : '.m4a';
-    return StreamInfo(
-      url: chosen.url,
-      backupUrls: chosen.backups,
-      headers: _playbackHeaders(),
-      bandwidth: chosen.bandwidth,
-      qualityId: chosen.qualityId,
-      qualityLabel: _qualityLabel(chosen.qualityId),
-      expiresAt: DateTime.now().add(const Duration(minutes: 20)),
-      codecs: chosen.codecs,
-      mimeType: chosen.mimeType,
-      extension: ext,
-    );
+    return candidates;
   }
 
   Map<String, String> _playbackHeaders() {

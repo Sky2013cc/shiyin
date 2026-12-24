@@ -6,9 +6,11 @@ import '../../core/models/track.dart';
 import '../../state/player_controller.dart';
 import '../../state/providers.dart';
 import '../../ui/glass.dart';
+import '../../ui/track_actions.dart';
 import '../ai/ai_gate.dart';
 import '../ai/ai_tuning_page.dart';
 import '../effects/effects_page.dart';
+import 'queue_page.dart';
 
 class PlayerPage extends ConsumerWidget {
   const PlayerPage({super.key});
@@ -84,6 +86,18 @@ class PlayerPage extends ConsumerWidget {
           borderRadius: 22,
           onTap: () {
             Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const QueuePage()),
+            );
+          },
+          child: const Icon(Icons.queue_music_rounded, size: 22),
+        ),
+        const SizedBox(width: 8),
+        Glass(
+          width: 44,
+          height: 44,
+          borderRadius: 22,
+          onTap: () {
+            Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const EffectsPage()),
             );
           },
@@ -94,12 +108,7 @@ class PlayerPage extends ConsumerWidget {
           width: 44,
           height: 44,
           borderRadius: 22,
-          onTap: () {
-            ref.read(downloadControllerProvider.notifier).downloadTrack(track);
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('已加入下载队列')),
-            );
-          },
+          onTap: () => showDownloadQualitySheet(context, ref, track),
           child: const Icon(Icons.download_for_offline_outlined, size: 22),
         ),
       ],
@@ -142,12 +151,15 @@ class PlayerPage extends ConsumerWidget {
 
     final titleBlock = Column(
       children: [
-        Text(track.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleLarge),
+        GestureDetector(
+          onLongPress: () => showTrackActions(context, ref, track),
+          child: Text(track.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleLarge),
+        ),
         const SizedBox(height: 4),
-        Text(track.artist,
+        Text(track.artist.isEmpty ? '未知歌手' : track.artist,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(

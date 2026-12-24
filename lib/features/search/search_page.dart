@@ -4,6 +4,7 @@ import '../../core/models/track.dart';
 import '../../state/player_controller.dart';
 import '../../state/providers.dart';
 import '../../ui/glass.dart';
+import '../../ui/track_actions.dart';
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -188,6 +189,7 @@ class _SearchPageState extends ConsumerState<SearchPage> with AutomaticKeepAlive
           onTap: () {
             ref.read(playerControllerProvider.notifier).playTracks(_tracks, index);
           },
+          onLongPress: () => showTrackActions(context, ref, track),
           child: Row(
             children: [
               _Cover(url: track.coverUrl, size: 52),
@@ -201,7 +203,7 @@ class _SearchPageState extends ConsumerState<SearchPage> with AutomaticKeepAlive
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     const SizedBox(height: 4),
-                    Text(track.artist,
+                    Text(track.artist.isEmpty ? '未知歌手' : track.artist,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -212,7 +214,7 @@ class _SearchPageState extends ConsumerState<SearchPage> with AutomaticKeepAlive
               ),
               if (track.duration != null)
                 Padding(
-                  padding: const EdgeInsets.only(left: 8, right: 6),
+                  padding: const EdgeInsets.only(left: 8),
                   child: Text(
                     _fmtDuration(track.duration!),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -220,6 +222,11 @@ class _SearchPageState extends ConsumerState<SearchPage> with AutomaticKeepAlive
                         ),
                   ),
                 ),
+              IconButton(
+                tooltip: '更多',
+                icon: const Icon(Icons.more_vert_rounded),
+                onPressed: () => showTrackActions(context, ref, track),
+              ),
             ],
           ),
         );

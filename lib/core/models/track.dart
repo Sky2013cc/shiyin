@@ -13,6 +13,10 @@ class Track {
   final Map<String, String> extra;
   final String? localPath;
 
+  /// 视频原始标题 / UP 主名称（净化重命名时作为参考，不参与展示）。
+  final String? rawTitle;
+  final String? uploader;
+
   const Track({
     required this.id,
     required this.sourceId,
@@ -27,6 +31,8 @@ class Track {
     this.pageTitle,
     this.extra = const {},
     this.localPath,
+    this.rawTitle,
+    this.uploader,
   });
 
   Track copyWith({
@@ -41,6 +47,8 @@ class Track {
     String? pageTitle,
     Map<String, String>? extra,
     String? localPath,
+    String? rawTitle,
+    String? uploader,
   }) {
     return Track(
       id: id ?? this.id,
@@ -56,6 +64,8 @@ class Track {
       pageTitle: pageTitle ?? this.pageTitle,
       extra: extra ?? this.extra,
       localPath: localPath ?? this.localPath,
+      rawTitle: rawTitle ?? this.rawTitle,
+      uploader: uploader ?? this.uploader,
     );
   }
 
@@ -72,6 +82,8 @@ class Track {
         'page': page,
         'pageTitle': pageTitle,
         'localPath': localPath,
+        if (rawTitle != null) 'rawTitle': rawTitle,
+        if (uploader != null) 'uploader': uploader,
       };
 
   factory Track.fromJson(Map<String, dynamic> json) => Track(
@@ -89,6 +101,8 @@ class Track {
         page: (json['page'] as num?)?.toInt() ?? 1,
         pageTitle: json['pageTitle'] as String?,
         localPath: json['localPath'] as String?,
+        rawTitle: json['rawTitle'] as String?,
+        uploader: json['uploader'] as String?,
       );
 
   String get lyricTitle {

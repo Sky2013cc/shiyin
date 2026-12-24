@@ -5,13 +5,65 @@ import '../../state/player_controller.dart';
 import '../../state/providers.dart';
 import '../../ui/ambient_background.dart';
 import '../../ui/glass.dart';
+import '../../ui/track_actions.dart';
+import '../ai/ai_gate.dart';
 import 'download_controller.dart';
 
-class DownloadsPage extends ConsumerWidget {
+class DownloadsPage extends ConsumerStatefulWidget {
   const DownloadsPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DownloadsPage> createState() => _DownloadsPageState();
+}
+
+class _DownloadsPageState extends ConsumerState<DownloadsPage> {
+  bool _aiWorking = false;
+
+  Future<void> _aiPurifyAll() async {
+    final ok = await ensureAiReady(context, ref);
+    if (!ok || !mounted) return;
+    final controller = ref.read(downloadControllerProvider.notifier);
+    final done = ref
+        .read(downloadControllerProvider)
+        .where((t) => t.status == DownloadStatus.done && t.filePath != null)
+        .toList();
+    if (done.isEmpty) return;
+    setState(() => _aiWorking = true);
+    var success = 0;
+    String? lastError;
+    for (final task in done) {
+      try {
+        await controller.purifyWithAi(task.track.id);
+        success++;
+      } catch (e) {
+        lastError = e.toString();
+      }
+    }
+    if (!mounted) return;
+    setState(() => _aiWorking = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(lastError == null
+          ? 'AI 净化完成，处理 $success 首'
+          : 'AI 净化处理 $success 首，部分失败：$lastError'),
+    ));
+  }
+
+  Future<void> _rename(BuildContext context, DownloadTask task) async {
+    final initial = task.track.artist.isEmpty
+        ? task.track.title
+        : '${task.track.title} - ${task.track.artist}';
+    final name = await promptText(
+      context,
+      title: '重命名',
+      hint: '歌名 - 歌手（歌手可留空）',
+      initial: initial,
+    );
+    if (name == null || name.trim().isEmpty) return;
+    await ref.read(downloadControllerProvider.notifier).renameTask(task.track.id, name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tasks = ref.watch(downloadControllerProvider);
     final scheme = Theme.of(context).colorScheme;
     final doneTracks = <Track>[
@@ -19,6 +71,7 @@ class DownloadsPage extends ConsumerWidget {
         if (t.status == DownloadStatus.done && t.filePath != null)
           t.track.copyWith(localPath: t.filePath),
     ];
+    final hasDone = doneTracks.isNotEmpty;
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: Stack(
@@ -28,7 +81,7 @@ class DownloadsPage extends ConsumerWidget {
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                   child: Row(
                     children: [
                       Glass(
@@ -43,9 +96,10 @@ class DownloadsPage extends ConsumerWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('我的下载', style: Theme.of(context).textTheme.titleLarge),
+                            Text('本地歌单 · 我的下载',
+                                style: Theme.of(context).textTheme.titleLarge),
                             Text(
-                              '仅供个人离线缓存，请勿传播',
+                              '仅下载音频，仅供个人离线缓存',
                               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                     color: scheme.onSurfaceVariant,
                                   ),
@@ -53,6 +107,29 @@ class DownloadsPage extends ConsumerWidget {
                           ],
                         ),
                       ),
+                      if (hasDone)
+                        IconButton(
+                          tooltip: '播放全部',
+                          icon: Icon(Icons.play_circle_fill_rounded, color: scheme.primary),
+                          onPressed: () {
+                            ref
+                                .read(playerControllerProvider.notifier)
+                                .playTracks(doneTracks, 0);
+                            Navigator.of(context).pop();
+                          },
+                        ),
+                      if (hasDone)
+                        IconButton(
+                          tooltip: 'AI 净化全部（重命名）',
+                          icon: _aiWorking
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.auto_fix_high_rounded),
+                          onPressed: _aiWorking ? null : _aiPurifyAll,
+                        ),
                     ],
                   ),
                 ),
@@ -94,6 +171,7 @@ class DownloadsPage extends ConsumerWidget {
                                       }
                                     }
                                   : null,
+                              onLongPress: () => showTrackActions(context, ref, track),
                               child: Row(
                                 children: [
                                   _cover(context, track),
@@ -111,7 +189,7 @@ class DownloadsPage extends ConsumerWidget {
                                       ],
                                     ),
                                   ),
-                                  _actions(context, ref, task),
+                                  _actions(context, ref, task, isDone),
                                 ],
                               ),
                             );
@@ -177,15 +255,17 @@ class DownloadsPage extends ConsumerWidget {
         );
       case DownloadStatus.paused:
         final pct = (task.progress * 100).toStringAsFixed(0);
-        return Text('已暂停 · ' + pct + '%',
+        return Text('已暂停 · $pct%',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ));
       case DownloadStatus.done:
-        final label = task.format.isEmpty
-            ? task.track.artist
-            : '${task.track.artist} · ${task.format}';
-        return Text(label,
+        final parts = <String>[
+          task.track.artist.isEmpty ? '未知歌手' : task.track.artist,
+          if (task.format.isNotEmpty) task.format,
+          if (task.qualityLabel.isNotEmpty) task.qualityLabel,
+        ];
+        return Text(parts.join(' · '),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -201,7 +281,7 @@ class DownloadsPage extends ConsumerWidget {
     }
   }
 
-  Widget _actions(BuildContext context, WidgetRef ref, DownloadTask task) {
+  Widget _actions(BuildContext context, WidgetRef ref, DownloadTask task, bool isDone) {
     final controller = ref.read(downloadControllerProvider.notifier);
     final canToggle = task.status == DownloadStatus.downloading ||
         task.status == DownloadStatus.paused ||
@@ -219,6 +299,50 @@ class DownloadsPage extends ConsumerWidget {
                   : Icons.play_circle_outline_rounded,
             ),
             onPressed: () => controller.togglePause(task.track.id),
+          ),
+        if (isDone)
+          PopupMenuButton<String>(
+            tooltip: '更多操作',
+            icon: const Icon(Icons.more_vert_rounded),
+            onSelected: (value) async {
+              switch (value) {
+                case 'rename':
+                  await _rename(context, task);
+                case 'rules':
+                  await controller.purifyWithRules(task.track.id);
+                case 'ai':
+                  final ok = await ensureAiReady(context, ref);
+                  if (!ok || !context.mounted) return;
+                  try {
+                    await controller.purifyWithAi(task.track.id);
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('AI 净化完成')),
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('AI 净化失败：$e')),
+                      );
+                    }
+                  }
+                case 'next':
+                  ref.read(playerControllerProvider.notifier).playNext(task.track);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已加入下一首播放')),
+                  );
+                case 'playlist':
+                  showAddToPlaylistSheet(context, ref, task.track);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'rename', child: Text('重命名')),
+              PopupMenuItem(value: 'rules', child: Text('自动净化（按标题提取）')),
+              PopupMenuItem(value: 'ai', child: Text('AI 净化（重命名）')),
+              PopupMenuItem(value: 'next', child: Text('下一首播放')),
+              PopupMenuItem(value: 'playlist', child: Text('添加到播放列表')),
+            ],
           ),
         IconButton(
           tooltip: '删除',

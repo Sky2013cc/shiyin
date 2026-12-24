@@ -37,4 +37,9 @@ abstract class MusicSource {
 
   /// 把一个视频展开为分P 曲目列表（单 P 返回自身）。
   Future<List<Track>> expandTrack(Track track) async => [track];
+
+  /// 可选的音频流列表（下载时让用户挑选音质）；默认只返回解析后的单个流。
+  Future<List<StreamInfo>> availableStreams(Track track) async {
+    return [await resolveStream(track)];
+  }
 }

@@ -53,7 +53,8 @@ if "android.permission.INTERNET" not in s:
         '    <uses-permission android:name="android.permission.WAKE_LOCK" />\n'
         '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
         '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n'
-        '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n\n'
+        '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n'
+        '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n\n'
         "    <application",
         1,
     )

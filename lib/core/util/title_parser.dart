@@ -6,6 +6,8 @@ class ParsedTitle {
 
 final RegExp _htmlTag = RegExp(r'<[^>]+>');
 
+/// 从 B 站视频标题里提取「歌名 / 歌手」：只认标题里明确出现的歌手信息
+/// （`歌名 - 歌手` 形式），识别不到就返回空串，不再拿 UP 主名兜底。
 ParsedTitle parseTrackTitle(String rawTitle, String upperName) {
   var title = rawTitle.replaceAll(_htmlTag, '').trim();
   title = title
@@ -26,7 +28,7 @@ ParsedTitle parseTrackTitle(String rawTitle, String upperName) {
       }
     }
   }
-  return ParsedTitle(title, upperName.isEmpty ? '未知歌手' : upperName);
+  return ParsedTitle(title, '');
 }
 
 Duration? parseDurationText(String? text) {

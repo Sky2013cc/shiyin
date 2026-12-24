@@ -5,6 +5,7 @@ import '../../core/source/source_api.dart';
 import '../../state/player_controller.dart';
 import '../../state/providers.dart';
 import '../../ui/glass.dart';
+import '../../ui/track_actions.dart';
 import '../ai/mood_dj_page.dart';
 
 class DiscoverPage extends ConsumerStatefulWidget {
@@ -215,6 +216,7 @@ class _SectionView extends ConsumerWidget {
                       .read(playerControllerProvider.notifier)
                       .playTracks(section.tracks, index);
                 },
+                onMore: () => showTrackActions(context, ref, track),
               );
             },
           ),
@@ -225,9 +227,10 @@ class _SectionView extends ConsumerWidget {
 }
 
 class _TrackCard extends StatelessWidget {
-  const _TrackCard({required this.track, required this.onTap});
+  const _TrackCard({required this.track, required this.onTap, this.onMore});
   final Track track;
   final VoidCallback onTap;
+  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
@@ -237,6 +240,7 @@ class _TrackCard extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
+        onLongPress: onMore,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -294,6 +298,25 @@ class _TrackCard extends StatelessWidget {
                         child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 22),
                       ),
                     ),
+                    if (onMore != null)
+                      Positioned(
+                        right: 4,
+                        top: 4,
+                        child: GestureDetector(
+                          onTap: onMore,
+                          behavior: HitTestBehavior.opaque,
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.28),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(Icons.more_horiz_rounded,
+                                color: Colors.white, size: 18),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

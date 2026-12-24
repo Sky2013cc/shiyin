@@ -4,6 +4,7 @@ import '../../state/player_controller.dart';
 import '../../state/providers.dart';
 import '../../ui/ambient_background.dart';
 import '../../ui/glass.dart';
+import '../../ui/track_actions.dart';
 
 class RecentTracksPage extends ConsumerWidget {
   const RecentTracksPage({super.key});
@@ -64,6 +65,7 @@ class RecentTracksPage extends ConsumerWidget {
                                     .read(playerControllerProvider.notifier)
                                     .playTracks(tracks, index);
                               },
+                              onLongPress: () => showTrackActions(context, ref, track),
                               child: Row(
                                 children: [
                                   ClipRRect(
@@ -102,8 +104,8 @@ class RecentTracksPage extends ConsumerWidget {
                                         const SizedBox(height: 4),
                                         Text(
                                           track.pageTitle == null || track.pageTitle!.isEmpty
-                                              ? track.artist
-                                              : '${track.artist} · ${track.pageTitle}',
+                                              ? (track.artist.isEmpty ? '未知歌手' : track.artist)
+                                              : '${track.artist.isEmpty ? '未知歌手' : track.artist} · ${track.pageTitle}',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: Theme.of(context)
@@ -113,6 +115,11 @@ class RecentTracksPage extends ConsumerWidget {
                                         ),
                                       ],
                                     ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '更多',
+                                    icon: const Icon(Icons.more_vert_rounded),
+                                    onPressed: () => showTrackActions(context, ref, track),
                                   ),
                                 ],
                               ),

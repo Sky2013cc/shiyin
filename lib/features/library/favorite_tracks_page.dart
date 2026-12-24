@@ -6,10 +6,12 @@ import '../../state/player_controller.dart';
 import '../../state/providers.dart';
 import '../../ui/ambient_background.dart';
 import '../../ui/glass.dart';
+import '../../ui/track_actions.dart';
 
 class FavoriteTracksPage extends ConsumerStatefulWidget {
-  const FavoriteTracksPage({super.key, required this.folder});
+  const FavoriteTracksPage({super.key, required this.folder, this.autoplay = false});
   final FavoriteFolder folder;
+  final bool autoplay;
 
   @override
   ConsumerState<FavoriteTracksPage> createState() => _FavoriteTracksPageState();
@@ -26,7 +28,46 @@ class _FavoriteTracksPageState extends ConsumerState<FavoriteTracksPage> {
   @override
   void initState() {
     super.initState();
-    _loadFirst();
+    _loadFirst().then((_) {
+      if (mounted && widget.autoplay && _tracks.isNotEmpty) {
+        _playAll();
+      }
+    });
+  }
+
+  Future<void> _playAll() async {
+    if (_tracks.isEmpty) return;
+    // 先把收藏夹剩余页拉完，再整夹一键播放（最多 10 页，防止超大收藏夹卡住）
+    var guard = 0;
+    while (_hasMore && guard < 10) {
+      guard++;
+      if (!mounted) return;
+      final next = _page + 1;
+      try {
+        final result = await ref
+            .read(biliSourceProvider)
+            .favoriteTracks(widget.folder.id, page: next);
+        if (!mounted) return;
+        if (result.isEmpty) {
+          setState(() => _hasMore = false);
+          break;
+        }
+        setState(() {
+          _page = next;
+          _tracks.addAll(result);
+          _hasMore = result.length >= 20;
+        });
+      } catch (_) {
+        break;
+      }
+    }
+    if (!mounted || _tracks.isEmpty) return;
+    await ref.read(playerControllerProvider.notifier).playTracks(_tracks, 0);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('开始播放「${widget.folder.title}」共 ${_tracks.length} 首')),
+      );
+    }
   }
 
   Future<void> _loadFirst() async {
@@ -101,6 +142,12 @@ class _FavoriteTracksPageState extends ConsumerState<FavoriteTracksPage> {
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleLarge),
                       ),
+                      if (_tracks.isNotEmpty)
+                        FilledButton.icon(
+                          icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                          label: const Text('全部播放'),
+                          onPressed: _playAll,
+                        ),
                     ],
                   ),
                 ),
@@ -185,7 +232,10 @@ class _FavoriteTracksPageState extends ConsumerState<FavoriteTracksPage> {
                                                     overflow: TextOverflow.ellipsis,
                                                     style: const TextStyle(fontWeight: FontWeight.w700)),
                                                 const SizedBox(height: 4),
-                                                Text(track.artist,
+                                                Text(
+                                                    track.artist.isEmpty
+                                                        ? '未知歌手'
+                                                        : track.artist,
                                                     maxLines: 1,
                                                     overflow: TextOverflow.ellipsis,
                                                     style: Theme.of(context)
@@ -194,6 +244,12 @@ class _FavoriteTracksPageState extends ConsumerState<FavoriteTracksPage> {
                                                         ?.copyWith(color: scheme.onSurfaceVariant)),
                                               ],
                                             ),
+                                          ),
+                                          IconButton(
+                                            tooltip: '更多',
+                                            icon: const Icon(Icons.more_vert_rounded),
+                                            onPressed: () =>
+                                                showTrackActions(context, ref, track),
                                           ),
                                         ],
                                       ),

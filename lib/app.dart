@@ -8,6 +8,7 @@ import 'features/home/discover_page.dart';
 import 'features/library/library_page.dart';
 import 'features/player/player_page.dart';
 import 'features/search/search_page.dart';
+import 'features/settings/update_flow.dart';
 import 'state/player_controller.dart';
 import 'state/providers.dart';
 import 'ui/ambient_background.dart';
@@ -84,6 +85,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void initState() {
     super.initState();
     _pageController.addListener(_onPageScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) maybeAutoCheckUpdate(context, ref);
+    });
   }
 
   @override

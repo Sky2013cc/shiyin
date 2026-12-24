@@ -139,6 +139,47 @@ class BiliClient {
     return data is String ? data : jsonEncode(data);
   }
 
+  /// POST application/x-www-form-urlencoded（B 站写操作接口）。
+  Future<Map<String, dynamic>> postForm(
+    String path, {
+    Map<String, dynamic>? data,
+    bool wbi = false,
+    String baseUrl = 'https://api.bilibili.com',
+  }) async {
+    var body = <String, dynamic>{...?data};
+    if (wbi) {
+      await _ensureWbiKeys();
+      body = BiliWbiSigner.sign(body, imgKey: _imgKey, subKey: _subKey);
+    }
+    await _ensureAnonCookie();
+    final response = await _dio.post<dynamic>(
+      '$baseUrl$path',
+      data: body.map((k, v) => MapEntry(k, '$v')),
+      options: Options(
+        headers: headers,
+        contentType: Headers.formUrlEncodedContentType,
+      ),
+    );
+    final raw = response.data;
+    Map<String, dynamic> json;
+    if (raw is Map) {
+      json = Map<String, dynamic>.from(raw);
+    } else if (raw is String) {
+      try {
+        json = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      } catch (_) {
+        throw BiliApiException(response.statusCode ?? -1, 'HTTP ${response.statusCode ?? 'error'}');
+      }
+    } else {
+      throw BiliApiException(response.statusCode ?? -1, 'Unexpected response format');
+    }
+    final code = (json['code'] as num?)?.toInt() ?? -1;
+    if (code != 0) {
+      throw BiliApiException(code, json['message'] as String? ?? 'Request failed');
+    }
+    return json;
+  }
+
   Future<void> _ensureWbiKeys() async {
     if (_imgKey.isNotEmpty && _subKey.isNotEmpty) return;
     final response = await _dio.get<dynamic>(

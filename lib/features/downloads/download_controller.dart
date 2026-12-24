@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/models/track.dart';
 import '../../core/source/source_api.dart';
+import '../../core/util/song_purifier.dart';
 
 enum DownloadStatus { queued, downloading, paused, done, failed }
 
@@ -18,6 +20,10 @@ class DownloadTask {
   final String? error;
   final String format;
 
+  /// 下载时选择的音质（auto / hires / standard / id:<qualityId>）与展示标签。
+  final String quality;
+  final String qualityLabel;
+
   const DownloadTask({
     required this.track,
     required this.status,
@@ -27,9 +33,12 @@ class DownloadTask {
     this.filePath,
     this.error,
     this.format = '',
+    this.quality = 'auto',
+    this.qualityLabel = '',
   });
 
   DownloadTask copyWith({
+    Track? track,
     DownloadStatus? status,
     double? progress,
     int? receivedBytes,
@@ -38,9 +47,11 @@ class DownloadTask {
     String? error,
     bool clearError = false,
     String? format,
+    String? quality,
+    String? qualityLabel,
   }) {
     return DownloadTask(
-      track: track,
+      track: track ?? this.track,
       status: status ?? this.status,
       progress: progress ?? this.progress,
       receivedBytes: receivedBytes ?? this.receivedBytes,
@@ -48,14 +59,19 @@ class DownloadTask {
       filePath: filePath ?? this.filePath,
       error: clearError ? null : (error ?? this.error),
       format: format ?? this.format,
+      quality: quality ?? this.quality,
+      qualityLabel: qualityLabel ?? this.qualityLabel,
     );
   }
 }
 
 class DownloadController extends StateNotifier<List<DownloadTask>> {
-  DownloadController(this._source) : super(const []);
+  DownloadController(this._source, {PurifierService? purifier}) : super(const []) {
+    _purifier = purifier;
+  }
 
   final MusicSource _source;
+  PurifierService? _purifier;
   final Dio _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 15),
     receiveTimeout: const Duration(minutes: 30),
@@ -66,6 +82,10 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
   bool _running = false;
   final Set<String> _paused = <String>{};
   final Set<String> _canceled = <String>{};
+
+  void attachPurifier(PurifierService purifier) {
+    _purifier = purifier;
+  }
 
   Future<void> init() async {
     try {
@@ -95,6 +115,9 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
           receivedBytes: 0,
           totalBytes: 0,
           filePath: path,
+          format: item['format'] as String? ?? '',
+          quality: item['quality'] as String? ?? 'auto',
+          qualityLabel: item['qualityLabel'] as String? ?? '',
         ));
       }
       if (mounted) state = tasks;
@@ -103,7 +126,12 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
     }
   }
 
-  Future<void> downloadTrack(Track track) async {
+  /// 加入下载队列。仅下载音频轨（DASH audio），quality 可为 auto / hires / standard / id:<id>。
+  Future<void> downloadTrack(
+    Track track, {
+    String quality = 'auto',
+    bool purify = true,
+  }) async {
     final existing = state.where((t) => t.track.id == track.id);
     if (existing.any((t) =>
         t.status == DownloadStatus.queued ||
@@ -119,6 +147,7 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
         progress: 0,
         receivedBytes: 0,
         totalBytes: 0,
+        quality: quality,
       ),
     ];
     _processQueue();
@@ -153,10 +182,15 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
     try {
       final dir = _dir;
       if (dir != null && task != null) {
-        final safeName = trackId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-        for (final entity in dir.listSync()) {
-          if (entity is File && entity.path.contains(safeName)) {
-            await entity.delete();
+        final path = task.filePath;
+        if (path != null && await File(path).exists()) {
+          await File(path).delete();
+        } else {
+          final safeName = trackId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+          for (final entity in dir.listSync()) {
+            if (entity is File && entity.path.contains(safeName)) {
+              await entity.delete();
+            }
           }
         }
       }
@@ -185,7 +219,7 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
     _paused.remove(track.id);
     _replace(track.id, task.copyWith(status: DownloadStatus.downloading, clearError: true));
     try {
-      final stream = await _source.resolveStream(track);
+      final stream = await _source.resolveStream(track, qualityPreference: task.quality);
       final dir = _dir ??= Directory('${(await getApplicationSupportDirectory()).path}/downloads');
       if (!await dir.exists()) await dir.create(recursive: true);
       final safeName = track.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
@@ -259,16 +293,47 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
       await sink.close();
       if (await finalFile.exists()) await finalFile.delete();
       await partFile.rename(finalFile.path);
+      // 净化：自动提取歌名/歌手并重命名（识别不到歌手则留空，不瞎填）
+      var autoPurify = true;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        autoPurify = prefs.getBool('auto_purify_download_v1') ?? true;
+      } catch (_) {}
+      var doneTrack = track.copyWith(localPath: finalFile.path);
+      var doneFile = finalFile;
+      var doneTitle = track.title;
+      var doneArtist = track.artist;
+      if (autoPurify) {
+        try {
+          final info = purifyByRules(track);
+          if (info.isUsable) {
+            final base = buildPurifiedBaseName(info, fallbackTitle: track.title);
+            if (base.isNotEmpty) {
+              final target = _uniqueFile(dir, base, ext, current: finalFile);
+              if (target.path != finalFile.path) {
+                await finalFile.rename(target.path);
+                doneFile = target;
+              }
+            }
+            doneTitle = info.title;
+            doneArtist = info.artist;
+            doneTrack = doneTrack.copyWith(
+                title: doneTitle, artist: doneArtist, localPath: doneFile.path);
+          }
+        } catch (_) {}
+      }
       _replace(
         track.id,
         DownloadTask(
-          track: track.copyWith(localPath: finalFile.path),
+          track: doneTrack,
           status: DownloadStatus.done,
           progress: 1,
           receivedBytes: received,
           totalBytes: received,
-          filePath: finalFile.path,
+          filePath: doneFile.path,
           format: ext.replaceFirst('.', '').toUpperCase(),
+          quality: task.quality,
+          qualityLabel: stream.qualityLabel,
         ),
       );
       await _saveIndex();
@@ -281,6 +346,96 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
         task.copyWith(status: DownloadStatus.failed, error: error.toString()),
       );
     }
+  }
+
+  File _uniqueFile(Directory dir, String base, String ext, {File? current}) {
+    var name = base;
+    var file = File('${dir.path}/$name$ext');
+    var n = 2;
+    while (file.existsSync() && (current == null || file.path != current.path)) {
+      name = '$base ($n)';
+      file = File('${dir.path}/$name$ext');
+      n++;
+    }
+    return file;
+  }
+
+  /// 规则净化（重新按标题提取并重命名）。
+  Future<void> purifyWithRules(String trackId) async {
+    final index = state.indexWhere((t) => t.track.id == trackId);
+    if (index < 0) return;
+    final task = state[index];
+    if (task.status != DownloadStatus.done || task.filePath == null) return;
+    final info = purifyByRules(task.track);
+    if (!info.isUsable) return;
+    await _applyName(task, info.title, info.artist);
+  }
+
+  /// AI 净化：严格提示 + 校验（歌手必须出现在原始标题/UP 主中，否则置空）。
+  Future<void> purifyWithAi(String trackId) async {
+    final index = state.indexWhere((t) => t.track.id == trackId);
+    if (index < 0) return;
+    final task = state[index];
+    if (task.status != DownloadStatus.done || task.filePath == null) return;
+    final purifier = _purifier;
+    if (purifier == null) {
+      throw StateError('AI 服务尚未初始化');
+    }
+    final info = await purifier.purifyByAi(task.track);
+    await _applyName(task, info.title, info.artist);
+  }
+
+  Future<void> _applyName(DownloadTask task, String title, String artist) async {
+    final oldPath = task.filePath;
+    if (oldPath == null) return;
+    final oldFile = File(oldPath);
+    final extIdx = oldPath.lastIndexOf('.');
+    final ext = extIdx > 0 ? oldPath.substring(extIdx) : '';
+    final dir = oldFile.parent;
+    final base = buildPurifiedBaseName(SongInfo(title, artist), fallbackTitle: title);
+    final target = _uniqueFile(dir, base, ext, current: oldFile);
+    var finalPath = oldPath;
+    if (target.path != oldPath) {
+      if (await oldFile.exists()) {
+        await oldFile.rename(target.path);
+        finalPath = target.path;
+      }
+    }
+    final updatedTrack = task.track.copyWith(
+      title: title.trim().isEmpty ? task.track.title : title.trim(),
+      artist: artist.trim(),
+      localPath: finalPath,
+    );
+    _replace(
+      task.track.id,
+      task.copyWith(track: updatedTrack, filePath: finalPath),
+    );
+    await _saveIndex();
+  }
+
+  /// 用户手动重命名：输入新的文件名（不含扩展名，如「歌名 - 歌手」）。
+  Future<void> renameTask(String trackId, String newBaseName) async {
+    final index = state.indexWhere((t) => t.track.id == trackId);
+    if (index < 0) return;
+    final task = state[index];
+    if (task.status != DownloadStatus.done || task.filePath == null) return;
+    final raw = newBaseName.trim();
+    if (raw.isEmpty) return;
+    var title = raw;
+    var artist = task.track.artist;
+    final sepIdx = raw.indexOf(' - ');
+    if (sepIdx > 0) {
+      title = raw.substring(0, sepIdx).trim();
+      artist = raw.substring(sepIdx + 3).trim();
+    } else {
+      artist = '';
+    }
+    await _applyName(task, title, artist);
+  }
+
+  DownloadTask? taskFor(String trackId) {
+    final matches = state.where((t) => t.track.id == trackId);
+    return matches.isEmpty ? null : matches.first;
   }
 
   void _replace(String trackId, DownloadTask next) {
@@ -298,6 +453,9 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
         .map((t) => {
               'track': t.track.toJson(),
               'filePath': t.filePath,
+              'format': t.format,
+              'quality': t.quality,
+              'qualityLabel': t.qualityLabel,
             })
         .toList();
     final tmp = File('${dir.path}/index.json.tmp');

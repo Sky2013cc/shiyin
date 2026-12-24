@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../state/providers.dart';
+import '../../source/bilibili/bili_user.dart';
 import '../../ui/ambient_background.dart';
 import '../../ui/glass.dart';
 import '../ai/ai_quota_chip.dart';
 import '../ai/ai_terms_page.dart';
+import '../auth/login_page.dart';
 import '../effects/effects_page.dart';
+import 'update_flow.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -217,36 +220,55 @@ class SettingsPage extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(height: 18),
-                      _sectionTitle(context, 'AI 服务'),
-                      const _AiServiceCard(),
-                      const SizedBox(height: 18),
-                      _sectionTitle(context, '关于'),
+                      _sectionTitle(context, '下载'),
                       Glass(
                         borderRadius: 26,
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text('拾音 · Shiyin',
-                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                            const SizedBox(height: 6),
+                            const Text('仅下载音频（不下载视频轨）',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
                             Text(
-                              '非官方 B 站音乐播放器，与哔哩哔哩无关联。GPL-3.0 开源。',
+                              '下载时选择音质，只拉取 DASH 音频流，比下载视频省很多流量',
                               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                     color: scheme.onSurfaceVariant,
                                   ),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'github.com/Sky2013cc/shiyin',
-                              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                    color: scheme.primary,
-                                    fontWeight: FontWeight.w700,
+                            const SizedBox(height: 6),
+                            Consumer(
+                              builder: (context, ref, _) {
+                                final autoPurify = ref.watch(autoPurifyPrefProvider);
+                                return SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('下载后自动净化文件名',
+                                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                                  subtitle: Text(
+                                    '自动提取「歌名 - 歌手」并重命名；识别不到歌手就只保留歌名',
+                                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
                                   ),
+                                  value: autoPurify,
+                                  onChanged: (v) => ref
+                                      .read(autoPurifyPrefProvider.notifier)
+                                      .set(v),
+                                );
+                              },
                             ),
                           ],
                         ),
                       ),
+                      const SizedBox(height: 18),
+                      _sectionTitle(context, 'B 站账号'),
+                      const _BiliAccountCard(),
+                      const SizedBox(height: 18),
+                      _sectionTitle(context, 'AI 服务'),
+                      const _AiServiceCard(),
+                      const SizedBox(height: 18),
+                      _sectionTitle(context, '关于与更新'),
+                      const UpdateCard(),
                     ],
                   ),
                 ),
@@ -450,6 +472,160 @@ class _AiServiceCardState extends ConsumerState<_AiServiceCard> {
                 ),
               ],
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BiliAccountCard extends ConsumerWidget {
+  const _BiliAccountCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final session = ref.watch(sessionControllerProvider);
+    if (!session.isLoggedIn) {
+      return Glass(
+        borderRadius: 26,
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: scheme.primaryContainer,
+              ),
+              child: Icon(Icons.person_outline_rounded, color: scheme.onPrimaryContainer),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text('未登录 B 站账号',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const LoginPage()),
+                );
+              },
+              child: const Text('扫码登录'),
+            ),
+          ],
+        ),
+      );
+    }
+    final infoAsync = ref.watch(biliUserInfoProvider);
+    final info = infoAsync.valueOrNull;
+    final name = (info?.name.isNotEmpty ?? false) ? info!.name : '已登录';
+    final face = info?.face ?? '';
+    return Glass(
+      borderRadius: 26,
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: scheme.primaryContainer,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: face.isEmpty
+                ? Icon(Icons.person_rounded, size: 30, color: scheme.onPrimaryContainer)
+                : Image.network(
+                    face,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Icon(Icons.person_rounded,
+                        size: 30, color: scheme.onPrimaryContainer),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                    if (info != null) ...[
+                      const SizedBox(width: 6),
+                      _SettingsVipBadge(info: info),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  info == null
+                      ? 'UID ${session.dedeUserId}${infoAsync.isLoading ? ' · 加载资料中…' : ''}'
+                      : 'UID ${info.mid == 0 ? session.dedeUserId : info.mid} · Lv${info.level}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '刷新资料',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => ref.invalidate(biliUserInfoProvider),
+          ),
+          TextButton(
+            onPressed: () async {
+              await ref.read(sessionControllerProvider.notifier).logout();
+            },
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SettingsVipBadge extends StatelessWidget {
+  const _SettingsVipBadge({required this.info});
+
+  final BiliUserInfo info;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final vip = info.isVip;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        color: vip ? const Color(0xFFFFE9C2) : scheme.surfaceContainerHighest,
+        border: Border.all(
+          color: vip ? const Color(0xFFE0A552) : scheme.outlineVariant,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            vip ? Icons.workspace_premium_rounded : Icons.cancel_outlined,
+            size: 13,
+            color: vip ? const Color(0xFF8A5A12) : scheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 3),
+          Text(
+            info.vipLabel,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: vip ? const Color(0xFF8A5A12) : scheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),

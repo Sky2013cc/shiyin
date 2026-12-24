@@ -12,6 +12,7 @@ class Glass extends StatelessWidget {
     this.blur = 18,
     this.opacity,
     this.onTap,
+    this.onLongPress,
     this.width,
     this.height,
     this.border,
@@ -24,6 +25,7 @@ class Glass extends StatelessWidget {
   final double blur;
   final double? opacity;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final double? width;
   final double? height;
   final BoxBorder? border;
@@ -45,6 +47,12 @@ class Glass extends StatelessWidget {
             : () {
                 HapticFeedback.lightImpact();
                 onTap!();
+              },
+        onLongPress: onLongPress == null
+            ? null
+            : () {
+                HapticFeedback.mediumImpact();
+                onLongPress!();
               },
         splashColor: scheme.primary.withValues(alpha: 0.12),
         highlightColor: scheme.primary.withValues(alpha: 0.05),

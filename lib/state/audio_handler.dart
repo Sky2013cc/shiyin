@@ -131,7 +131,9 @@ class PlayerAudioService {
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'app.shiyin.music.playback',
         androidNotificationChannelName: '拾音播放',
-        androidNotificationOngoing: true,
+        // 暂停时也保持前台服务存活，配合锁屏/后台播放保活
+        androidNotificationOngoing: false,
+        androidStopForegroundOnPause: false,
         androidNotificationIcon: 'mipmap/ic_launcher',
       ),
     );

@@ -14,7 +14,10 @@ import '../source/bilibili/bili_auth.dart';
 import '../source/bilibili/bili_client.dart';
 import '../source/bilibili/bili_session.dart';
 import '../source/bilibili/bili_source.dart';
+import '../source/bilibili/bili_user.dart';
+import '../core/util/song_purifier.dart';
 import 'history_controller.dart';
+import 'bool_pref_controller.dart';
 import 'session_controller.dart';
 import 'theme_controller.dart';
 import 'settings_controller.dart';
@@ -55,9 +58,31 @@ final lyricsServiceProvider = Provider<LyricsService>((ref) {
 
 final downloadControllerProvider =
     StateNotifierProvider<DownloadController, List<DownloadTask>>((ref) {
-  final controller = DownloadController(ref.read(biliSourceProvider));
+  final controller = DownloadController(
+    ref.read(biliSourceProvider),
+    purifier: ref.read(purifierServiceProvider),
+  );
   controller.init();
   return controller;
+});
+
+final purifierServiceProvider = Provider<PurifierService>((ref) {
+  return PurifierService(ref.read(aiServiceProvider));
+});
+
+/// 下载完成后是否自动按标题净化文件名。
+final autoPurifyPrefProvider =
+    StateNotifierProvider<BoolPrefController, bool>((ref) {
+  final controller = BoolPrefController('auto_purify_download_v1', true);
+  controller.restore();
+  return controller;
+});
+
+/// 当前登录 B 站账号的头像 / 昵称 / 大会员状态。
+final biliUserInfoProvider = FutureProvider.autoDispose<BiliUserInfo?>((ref) async {
+  final session = ref.watch(sessionControllerProvider);
+  if (!session.isLoggedIn) return null;
+  return ref.read(biliSourceProvider).fetchUserInfo();
 });
 
 final settingsControllerProvider =

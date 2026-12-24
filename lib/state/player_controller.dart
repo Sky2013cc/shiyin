@@ -148,6 +148,7 @@ class PlayerController extends StateNotifier<PlayerState>
   StreamInfo? _currentStream;
   int _backupIndex = 0;
   bool _resumeAfterInterruption = false;
+  final Set<String> _manualNext = <String>{};
 
   Future<void> playTracks(List<Track> tracks, int startIndex) async {
     if (tracks.isEmpty) return;
@@ -170,6 +171,40 @@ class PlayerController extends StateNotifier<PlayerState>
     await _playIndex(safeIndex);
   }
 
+  /// 下一首播放：插入到当前播放位置之后；随机模式下也排在下一首。
+  /// 返回是否插入成功。
+  bool playNext(Track track) {
+    final queue = [...state.queue];
+    if (queue.isEmpty || state.index < 0) {
+      queue.add(track);
+      state = state.copyWith(queue: queue, index: 0);
+      _pushQueue();
+      _playIndex(0);
+      return true;
+    }
+    final current = queue[state.index];
+    // 同一首歌不重复入队（除非就是当前这首，这时移到下一首位置）
+    if (current.id != track.id) {
+      final existing = queue.indexWhere((t) => t.id == track.id);
+      if (existing >= 0) {
+        queue.removeAt(existing);
+        final insertAt = state.index + 1 > queue.length ? queue.length : state.index + 1;
+        queue.insert(insertAt, track);
+      } else {
+        queue.insert(state.index + 1, track);
+      }
+      _manualNext.add(track.id);
+    }
+    state = state.copyWith(queue: queue);
+    _pushQueue();
+    return true;
+  }
+
+  /// 立即播放并替换队列（用于“立即播放”单曲）。
+  Future<void> playSingle(Track track) async {
+    await playTracks([track], 0);
+  }
+
   Future<void> playAt(int index) async {
     if (index < 0 || index >= state.queue.length) return;
     state = state.copyWith(index: index, clearError: true);
@@ -178,6 +213,7 @@ class PlayerController extends StateNotifier<PlayerState>
 
   Future<void> _playIndex(int index) async {
     final track = state.queue[index];
+    _manualNext.remove(track.id);
     _currentStream = null;
     _backupIndex = 0;
     state = state.copyWith(
@@ -309,6 +345,12 @@ class PlayerController extends StateNotifier<PlayerState>
       return;
     }
     if (state.shuffle && state.queue.length > 1) {
+      // 优先播放用户「下一首播放」插入的曲目，再随机
+      final i = state.index;
+      if (i + 1 < state.queue.length && _manualNext.contains(state.queue[i + 1].id)) {
+        await _playIndex(i + 1);
+        return;
+      }
       var nextIndex = state.index;
       while (nextIndex == state.index) {
         nextIndex = DateTime.now().microsecondsSinceEpoch % state.queue.length;
@@ -353,6 +395,23 @@ class PlayerController extends StateNotifier<PlayerState>
 
   void clearError() {
     state = state.copyWith(clearError: true);
+  }
+
+  /// 从播放队列移除一项（当前正在播放的项不允许直接移除）。
+  void removeFromQueue(int index) {
+    if (index < 0 || index >= state.queue.length) return;
+    if (index == state.index) return;
+    final queue = [...state.queue]..removeAt(index);
+    final newIndex = index < state.index ? state.index - 1 : state.index;
+    state = state.copyWith(queue: queue, index: newIndex);
+    _pushQueue();
+    _syncHandler();
+  }
+
+  Future<void> clearQueue() async {
+    await stop();
+    state = state.copyWith(queue: const [], index: -1, clearError: true);
+    _pushQueue();
   }
 
   void _pushQueue() {
