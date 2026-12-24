@@ -1,4 +1,4 @@
-name: Android
+name: Build & Release
 
 on:
   push:
@@ -35,8 +35,37 @@ jobs:
           name: shiyin-apk
           path: build/app/outputs/flutter-apk/*.apk
 
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Windows platform files
+        shell: pwsh
+        run: |
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --org app.shiyin --project-name shiyin "$env:RUNNER_TEMP\shiyin_gen"
+          Copy-Item -Path "$env:RUNNER_TEMP\shiyin_gen\windows" -Destination ".\windows" -Recurse
+          python scripts/patch_windows.py .\windows
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Build Windows release
+        run: flutter build windows --release
+      - name: Package Windows build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dist/shiyin-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shiyin-windows
+          path: dist/shiyin-windows-x64.zip
+
   release:
-    needs: build
+    needs: [build, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -46,7 +75,13 @@ jobs:
         with:
           name: shiyin-apk
           path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: shiyin-windows
+          path: windows
       - uses: softprops/action-gh-release@v2
         with:
-          files: apk/*.apk
+          files: |
+            apk/*.apk
+            windows/*.zip
           generate_release_notes: true

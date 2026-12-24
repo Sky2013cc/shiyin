@@ -139,24 +139,35 @@ class UpdateController extends StateNotifier<UpdateState> {
         }
         return null;
       }
-      // 优先 arm64-v8a，其次 armeabi-v7a，最后任意 apk
       Map<String, dynamic>? chosen;
-      for (final key in ['arm64-v8a', 'armeabi-v7a', 'x86_64']) {
-        for (final a in assets) {
-          final name = (a['name'] as String? ?? '');
-          if (name.endsWith('.apk') && name.contains(key)) {
-            chosen = a;
-            break;
-          }
+      if (Platform.isWindows) {
+        // Windows：发布的是完整目录压缩包
+        chosen = assets.where((a) {
+          final name = (a['name'] as String? ?? '').toLowerCase();
+          return name.contains('windows') && name.endsWith('.zip');
+        }).firstOrNull;
+        if (chosen == null) {
+          throw StateError('该版本没有 Windows 版更新包');
         }
-        if (chosen != null) break;
+      } else {
+        // Android：优先 arm64-v8a，其次 armeabi-v7a，最后任意 apk
+        for (final key in ['arm64-v8a', 'armeabi-v7a', 'x86_64']) {
+          for (final a in assets) {
+            final name = (a['name'] as String? ?? '');
+            if (name.endsWith('.apk') && name.contains(key)) {
+              chosen = a;
+              break;
+            }
+          }
+          if (chosen != null) break;
+        }
+        chosen ??= assets
+            .where((a) => (a['name'] as String? ?? '').endsWith('.apk'))
+            .firstOrNull;
       }
-      chosen ??= assets
-          .where((a) => (a['name'] as String? ?? '').endsWith('.apk'))
-          .firstOrNull;
       final url = chosen?['browser_download_url'] as String?;
       if (url == null || url.isEmpty) {
-        throw StateError('该版本没有可下载的 APK');
+        throw StateError(Platform.isWindows ? '该版本没有 Windows 版更新包' : '该版本没有可下载的 APK');
       }
       final info = UpdateInfo(
         version: tag.replaceFirst(RegExp(r'^v'), ''),
@@ -182,8 +193,14 @@ class UpdateController extends StateNotifier<UpdateState> {
     if (info.version.isEmpty) return;
     if (mounted) state = state.copyWith(phase: UpdatePhase.downloading, progress: 0, error: null);
     try {
-      final base = await getTemporaryDirectory();
-      final file = File('${base.path}/shiyin-${info.version}.apk');
+      final File file;
+      if (Platform.isWindows) {
+        final dir = await getDownloadsDirectory() ?? await getTemporaryDirectory();
+        file = File('${dir.path}\\shiyin-${info.version}-windows.zip');
+      } else {
+        final base = await getTemporaryDirectory();
+        file = File('${base.path}/shiyin-${info.version}.apk');
+      }
       if (await file.exists() && await file.length() > 1024 * 1024) {
         // 已下载过
       } else {
@@ -215,7 +232,14 @@ class UpdateController extends StateNotifier<UpdateState> {
       if (mounted) {
         state = state.copyWith(phase: UpdatePhase.ready, progress: 1, apkPath: file.path);
       }
-      await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
+      if (Platform.isWindows) {
+        // 打开资源管理器并选中更新包，解压覆盖旧版即可
+        try {
+          await Process.run('explorer.exe', ['/select,', file.path]);
+        } catch (_) {}
+      } else {
+        await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
+      }
     } catch (e) {
       if (mounted) state = state.copyWith(phase: UpdatePhase.error, error: e.toString());
       rethrow;

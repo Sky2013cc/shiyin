@@ -1,7 +1,7 @@
 name: shiyin
 description: "拾音 - 开源 B 站音乐播放器"
 publish_to: 'none'
-version: 0.7.0+7
+version: 0.8.0+8
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
@@ -24,6 +24,8 @@ dependencies:
   qr_flutter: ^4.1.0
   package_info_plus: ^9.0.1
   open_filex: ^5.0.0
+  media_kit_libs_windows_audio: ^1.0.9
+  window_manager: 0.5.1
 
 dev_dependencies:
   flutter_test:

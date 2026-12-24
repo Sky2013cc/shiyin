@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -53,8 +55,9 @@ Future<void> showUpdateDialog(BuildContext context, WidgetRef ref) async {
                         style: Theme.of(dialogContext).textTheme.bodySmall,
                       ),
                     const SizedBox(height: 12),
-                    Text('仅下载音频相关新功能与修复；APK 约 '
-                        '${(info.size / 1024 / 1024).toStringAsFixed(1)} MB'),
+                    Text(Platform.isWindows
+                        ? 'Windows 版压缩包约 ${(info.size / 1024 / 1024).toStringAsFixed(1)} MB；下载后解压覆盖旧版即可'
+                        : '仅下载音频相关新功能与修复；APK 约 ${(info.size / 1024 / 1024).toStringAsFixed(1)} MB'),
                   ],
                   if (downloading || ready) ...[
                     const SizedBox(height: 14),
@@ -69,7 +72,9 @@ Future<void> showUpdateDialog(BuildContext context, WidgetRef ref) async {
                     Text(
                       downloading
                           ? '正在下载 ${(state.progress * 100).toStringAsFixed(0)}%…'
-                          : '下载完成，请在系统安装界面确认',
+                          : (Platform.isWindows
+                              ? '已下载到下载文件夹，解压后替换旧版即可'
+                              : '下载完成，请在系统安装界面确认'),
                       style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
                           ),
@@ -98,7 +103,7 @@ Future<void> showUpdateDialog(BuildContext context, WidgetRef ref) async {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.system_update_rounded, size: 18),
-                  label: Text(downloading ? '下载中…' : '下载并安装'),
+                  label: Text(downloading ? '下载中…' : (Platform.isWindows ? '下载更新包' : '下载并安装')),
                   onPressed: downloading
                       ? null
                       : () async {

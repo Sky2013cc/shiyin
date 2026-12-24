@@ -173,7 +173,10 @@ class ShiyinTheme {
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
           TargetPlatform.android: _ExpressivePageTransitionsBuilder(),
+          TargetPlatform.windows: _ExpressivePageTransitionsBuilder(),
+          TargetPlatform.linux: _ExpressivePageTransitionsBuilder(),
           TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+          TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
         },
       ),
     );
