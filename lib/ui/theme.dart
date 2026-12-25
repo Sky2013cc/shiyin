@@ -9,14 +9,15 @@ class ShiyinTheme {
     return ColorScheme.fromSeed(
       seedColor: seed,
       brightness: brightness,
-      dynamicSchemeVariant: DynamicSchemeVariant.expressive,
+      // 用默认 tonalSpot：选什么种子色，主色就是什么色系（expressive 会把紫色变成薄荷绿）
+      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
     );
   }
 
-  static ThemeData light([Color seed = const Color(0xFF6C5CE7), ColorScheme? dynamicScheme]) =>
+  static ThemeData light([Color seed = const Color(0xFF4F6BFF), ColorScheme? dynamicScheme]) =>
       _build(dynamicScheme ?? seedScheme(seed, Brightness.light));
 
-  static ThemeData dark([Color seed = const Color(0xFF6C5CE7), ColorScheme? dynamicScheme]) =>
+  static ThemeData dark([Color seed = const Color(0xFF4F6BFF), ColorScheme? dynamicScheme]) =>
       _build(dynamicScheme ?? seedScheme(seed, Brightness.dark));
 
   static ThemeData _build(ColorScheme scheme) {

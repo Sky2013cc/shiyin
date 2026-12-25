@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -20,12 +21,16 @@ class GlassNavBar extends StatefulWidget {
     required this.onChanged,
     required this.items,
     this.position,
+    this.onDrag,
   });
 
   final int index;
   final ValueChanged<int> onChanged;
   final List<GlassNavItem> items;
   final ValueListenable<double>? position;
+
+  /// 拖动时实时回调目标页面浮点位置，让 PageView 跟着手指走。
+  final ValueChanged<double>? onDrag;
 
   @override
   State<GlassNavBar> createState() => _GlassNavBarState();
@@ -51,8 +56,9 @@ class _GlassNavBarState extends State<GlassNavBar> {
     });
     if (target != widget.index) {
       HapticFeedback.selectionClick();
-      widget.onChanged(target);
     }
+    // 即使回到当前页也要回调，让 PageView 从拖到一半的位置回弹
+    widget.onChanged(target);
   }
 
   @override
@@ -70,29 +76,39 @@ class _GlassNavBarState extends State<GlassNavBar> {
           final itemWidth = (constraints.maxWidth - 12) / widget.items.length;
 
           Widget buildWithBase(double basePos) {
-            final pos = (_dragging
-                    ? _startPos + _dragPx / itemWidth
-                    : basePos)
-                .clamp(0.0, (widget.items.length - 1).toDouble());
+            final maxPos = (widget.items.length - 1).toDouble();
+            // 传入 onDrag 时以 PageView 的实时位置为准（跟手），否则用本地拖动量
+            final pos = (widget.onDrag != null
+                    ? basePos
+                    : (_dragging ? _startPos + _dragPx / itemWidth : basePos))
+                .clamp(0.0, maxPos);
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
+              dragStartBehavior: DragStartBehavior.down,
               onHorizontalDragStart: (_) {
                 setState(() {
                   _dragging = true;
                   _dragPx = 0;
-                  _startPos = widget.index.toDouble();
+                  _startPos = (widget.position?.value ?? widget.index.toDouble())
+                      .toDouble()
+                      .clamp(0.0, maxPos);
                 });
-                HapticFeedback.selectionClick();
               },
               onHorizontalDragUpdate: (details) {
                 setState(() => _dragPx += details.primaryDelta ?? 0);
+                if (widget.onDrag != null) {
+                  widget.onDrag!((_startPos + _dragPx / itemWidth).clamp(0.0, maxPos));
+                }
               },
               onHorizontalDragEnd: (details) =>
                   _finishDrag(details.primaryVelocity ?? 0, itemWidth),
-              onHorizontalDragCancel: () => setState(() {
-                _dragging = false;
-                _dragPx = 0;
-              }),
+              onHorizontalDragCancel: () {
+                setState(() {
+                  _dragging = false;
+                  _dragPx = 0;
+                });
+                widget.onDrag?.call(widget.index.toDouble());
+              },
               child: Stack(
                 children: [
                   AnimatedPositioned(

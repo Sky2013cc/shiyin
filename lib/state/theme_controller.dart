@@ -6,13 +6,13 @@ class ThemeSettings {
   final ThemeMode mode;
   final int seedValue;
 
-  /// 是否跟随系统壁纸动态取色（Material You）；App 首次打开默认开启。
+  /// 是否跟随系统壁纸动态取色（Material You）；默认关闭，用固定主题色。
   final bool dynamicColor;
 
   const ThemeSettings({
     this.mode = ThemeMode.system,
-    this.seedValue = 0xFF6C5CE7,
-    this.dynamicColor = true,
+    this.seedValue = 0xFF4F6BFF,
+    this.dynamicColor = false,
   });
 
   ThemeSettings copyWith({ThemeMode? mode, int? seedValue, bool? dynamicColor}) {
@@ -43,7 +43,7 @@ class ThemeController extends StateNotifier<ThemeSettings> {
               ? ThemeMode.system
               : ThemeMode.values[modeIndex.clamp(0, ThemeMode.values.length - 1)],
           seedValue: seed ?? state.seedValue,
-          dynamicColor: dynamicColor ?? true,
+          dynamicColor: dynamicColor ?? false,
         );
       }
     } catch (_) {}

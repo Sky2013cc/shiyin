@@ -14,12 +14,12 @@ class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
   static const _seeds = <int>[
+    0xFF4F6BFF,
     0xFF6C5CE7,
     0xFFFF5C8A,
-    0xFF4FD1FF,
     0xFF43D6A0,
     0xFFFFB84D,
-    0xFF9B8CFF,
+    0xFF4FD1FF,
   ];
 
   @override

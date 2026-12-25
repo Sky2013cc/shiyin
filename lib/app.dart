@@ -107,6 +107,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     }
   }
 
+  /// 导航栏拖动时直接滚动 PageView，让指示器与页面跟手。
+  void _dragPage(double page) {
+    if (!_pageController.hasClients) return;
+    final position = _pageController.position;
+    final target = (page * position.viewportDimension)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if ((position.pixels - target).abs() > 0.01) {
+      position.jumpTo(target);
+    }
+  }
+
   void _goTo(int i) {
     if (i < 0 || i >= _pages.length) return;
     if (i != _index) {
@@ -229,6 +240,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                               onChanged: _goTo,
                               items: _navItems,
                               position: _pagePosition,
+                              onDrag: _dragPage,
                             ),
                           ),
                         ],
