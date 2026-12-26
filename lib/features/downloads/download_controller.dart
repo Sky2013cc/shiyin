@@ -4,9 +4,12 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/lyrics/lyrics_provider.dart';
+import '../../core/models/lyric.dart';
 import '../../core/models/track.dart';
 import '../../core/source/source_api.dart';
 import '../../core/util/song_purifier.dart';
+import '../../source/bilibili/bili_source.dart';
 
 enum DownloadStatus { queued, downloading, paused, done, failed }
 
@@ -66,12 +69,15 @@ class DownloadTask {
 }
 
 class DownloadController extends StateNotifier<List<DownloadTask>> {
-  DownloadController(this._source, {PurifierService? purifier}) : super(const []) {
+  DownloadController(this._source, {PurifierService? purifier, LyricsService? lyrics})
+      : super(const []) {
     _purifier = purifier;
+    _lyrics = lyrics;
   }
 
   final MusicSource _source;
   PurifierService? _purifier;
+  LyricsService? _lyrics;
   final Dio _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 15),
     receiveTimeout: const Duration(minutes: 30),
@@ -322,6 +328,18 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
           }
         } catch (_) {}
       }
+      // 顺带下载封面 + 歌词（离线可用）
+      try {
+        final meta = await _downloadExtras(
+          track: doneTrack,
+          audioFile: doneFile,
+          safeName: safeName,
+          dir: dir,
+        );
+        if (meta.isNotEmpty) {
+          doneTrack = doneTrack.copyWith(extra: {...doneTrack.extra, ...meta});
+        }
+      } catch (_) {}
       _replace(
         track.id,
         DownloadTask(
@@ -346,6 +364,90 @@ class DownloadController extends StateNotifier<List<DownloadTask>> {
         task.copyWith(status: DownloadStatus.failed, error: error.toString()),
       );
     }
+  }
+
+  /// 下载封面（jpg）和歌词（lrc）。放在 downloads/meta/<id>.jpg|lrc，
+  /// 同时复制到音频文件同名的 .jpg/.lrc，方便导出后其他播放器识别。
+  Future<Map<String, String>> _downloadExtras({
+    required Track track,
+    required File audioFile,
+    required String safeName,
+    required Directory dir,
+  }) async {
+    final out = <String, String>{};
+    final metaDir = Directory('${dir.path}/meta');
+    if (!await metaDir.exists()) await metaDir.create(recursive: true);
+    final baseNoExt = audioFile.path.contains('.')
+        ? audioFile.path.substring(0, audioFile.path.lastIndexOf('.'))
+        : audioFile.path;
+
+    // 1) 封面
+    final coverUrl = track.coverUrl;
+    if (coverUrl != null && coverUrl.startsWith('http')) {
+      try {
+        final resp = await _dio.get<List<int>>(
+          coverUrl,
+          options: Options(
+            responseType: ResponseType.bytes,
+            headers: {
+              'Referer': 'https://www.bilibili.com/',
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Shiyin/0.9',
+            },
+          ),
+        );
+        final bytes = resp.data;
+        if ((resp.statusCode ?? 0) == 200 && bytes != null && bytes.length > 1024) {
+          final metaCover = File('${metaDir.path}/$safeName.jpg');
+          await metaCover.writeAsBytes(bytes, flush: true);
+          final sibling = File('$baseNoExt.jpg');
+          if (sibling.path != metaCover.path) {
+            await sibling.writeAsBytes(bytes, flush: true);
+          }
+          out['localCover'] = metaCover.path;
+        }
+      } catch (_) {}
+    }
+
+    // 2) 歌词
+    try {
+      Lyric? lyric;
+      if (_lyrics != null) {
+        lyric = await _lyrics!.fetchLyrics(track);
+      } else if (_source is BiliSource) {
+        lyric = await _source.fetchSubtitleLyric(track);
+      }
+      if (lyric != null && !lyric.isEmpty) {
+        final text = _lyricToLrc(lyric);
+        if (text.trim().isNotEmpty) {
+          final metaLrc = File('${metaDir.path}/$safeName.lrc');
+          await metaLrc.writeAsString(text, flush: true);
+          final sibling = File('$baseNoExt.lrc');
+          if (sibling.path != metaLrc.path) {
+            await sibling.writeAsString(text, flush: true);
+          }
+          out['localLyric'] = metaLrc.path;
+        }
+      }
+    } catch (_) {}
+
+    return out;
+  }
+
+  static String _lyricToLrc(Lyric lyric) {
+    if (lyric.synced && lyric.lines.isNotEmpty) {
+      final buf = StringBuffer();
+      for (final line in lyric.lines) {
+        final ms = line.time.inMilliseconds;
+        final m = (ms ~/ 60000).toString().padLeft(2, '0');
+        final s = ((ms % 60000) ~/ 1000).toString().padLeft(2, '0');
+        final cs = ((ms % 1000) ~/ 10).toString().padLeft(2, '0');
+        buf.writeln('[$m:$s.$cs]${line.text}');
+      }
+      return buf.toString();
+    }
+    final raw = lyric.raw ?? '';
+    if (raw.trim().isNotEmpty) return raw;
+    return lyric.lines.map((l) => l.text).join('\n');
   }
 
   File _uniqueFile(Directory dir, String base, String ext, {File? current}) {

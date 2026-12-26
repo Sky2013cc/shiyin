@@ -1,15 +1,21 @@
+import 'dart:io';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/lyric.dart';
 import '../../core/models/track.dart';
 import '../../state/player_controller.dart';
+import '../../state/playback_settings.dart';
 import '../../state/providers.dart';
 import '../../ui/glass.dart';
 import '../../ui/track_actions.dart';
+import '../../source/bilibili/bili_source.dart';
 import '../ai/ai_gate.dart';
 import '../ai/ai_tuning_page.dart';
 import '../effects/effects_page.dart';
+import 'native_bridge.dart';
 import 'queue_page.dart';
 
 class PlayerPage extends ConsumerWidget {
@@ -114,6 +120,30 @@ class PlayerPage extends ConsumerWidget {
       ],
     );
 
+    Widget coverFallback() => Container(
+          color: scheme.primaryContainer,
+          child: Icon(Icons.music_note_rounded,
+              size: 72, color: scheme.onPrimaryContainer),
+        );
+
+    Widget coverChild() {
+      final local = track.extra['localCover'];
+      if (local != null && local.isNotEmpty && File(local).existsSync()) {
+        return Image.file(
+          File(local),
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => coverFallback(),
+        );
+      }
+      final url = track.coverUrl;
+      if (url == null || url.isEmpty) return coverFallback();
+      return Image.network(
+        url,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => coverFallback(),
+      );
+    }
+
     Widget cover(double size) {
       return Container(
         width: size,
@@ -130,21 +160,7 @@ class PlayerPage extends ConsumerWidget {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(36),
-          child: track.coverUrl == null
-              ? Container(
-                  color: scheme.primaryContainer,
-                  child: Icon(Icons.music_note_rounded,
-                      size: 72, color: scheme.onPrimaryContainer),
-                )
-              : Image.network(
-                  track.coverUrl!,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    color: scheme.primaryContainer,
-                    child: Icon(Icons.music_note_rounded,
-                        size: 72, color: scheme.onPrimaryContainer),
-                  ),
-                ),
+          child: coverChild(),
         ),
       );
     }
@@ -211,6 +227,10 @@ class PlayerPage extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: _Waveform(playing: state.playing),
+          ),
           Slider(
             value: posMs.toDouble(),
             max: maxMs.toDouble(),
@@ -328,7 +348,7 @@ class PlayerPage extends ConsumerWidget {
                   const SizedBox(height: 8),
                   controls,
                   const SizedBox(height: 10),
-                  Expanded(child: LyricsView(track: track)),
+                  Expanded(child: _MediaPanel(track: track)),
                 ],
               ),
             );
@@ -361,16 +381,7 @@ class PlayerPage extends ConsumerWidget {
                       const SizedBox(width: 24),
                       Expanded(
                         flex: 4,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(left: 6, bottom: 8),
-                              child: Text('歌词', style: Theme.of(context).textTheme.titleLarge),
-                            ),
-                            Expanded(child: LyricsView(track: track)),
-                          ],
-                        ),
+                        child: _MediaPanel(track: track),
                       ),
                     ],
                   ),
@@ -556,6 +567,22 @@ class LyricsView extends ConsumerStatefulWidget {
 
 class _LyricsViewState extends ConsumerState<LyricsView> {
   Future<Lyric?>? _future;
+  String _lastOverlayText = '';
+  bool _lastOverlayPlaying = false;
+
+  void _syncDesktopOverlay(String text, bool playing) {
+    final prefs = ref.read(playbackSettingsProvider);
+    if (!prefs.desktopLyrics) return;
+    if (text == _lastOverlayText && playing == _lastOverlayPlaying) return;
+    _lastOverlayText = text;
+    _lastOverlayPlaying = playing;
+    NativeBridge.setLyricOverlay(enabled: true, text: text, playing: playing)
+        .then((ok) {
+      if (!ok && mounted) {
+        ref.read(playbackSettingsProvider.notifier).setDesktopLyrics(false);
+      }
+    });
+  }
   final ScrollController _scrollController = ScrollController();
   int _lastActive = -1;
   String? _providerId;
@@ -703,6 +730,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
     final position = ref.watch(
       playerControllerProvider.select((state) => state.position),
     );
+    final playing = ref.watch(
+      playerControllerProvider.select((state) => state.playing),
+    );
     final scheme = Theme.of(context).colorScheme;
     final adjusted = position - Duration(milliseconds: _offsetMs);
     return Glass(
@@ -771,6 +801,13 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 });
               }
             }
+            // 桌面歌词悬浮窗：跟随当前高亮行
+            final overlayText = lyric.synced
+                ? (active >= 0 ? lyric.lines[active].text : '♪ 拾音')
+                : (lyric.lines.isNotEmpty ? lyric.lines.first.text : '♪ 拾音');
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _syncDesktopOverlay(overlayText, playing);
+            });
             body = ListView.builder(
               controller: _scrollController,
               padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -847,6 +884,248 @@ class _MiniChip extends StatelessWidget {
                 )),
           ],
         ),
+      ),
+    );
+  }
+}
+
+
+/// 动态音波：播放时跳动，暂停时静止。
+class _Waveform extends StatefulWidget {
+  final bool playing;
+  const _Waveform({required this.playing});
+
+  @override
+  State<_Waveform> createState() => _WaveformState();
+}
+
+class _WaveformState extends State<_Waveform> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    );
+    if (widget.playing) _controller.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _Waveform oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.playing && !_controller.isAnimating) {
+      _controller.repeat();
+    } else if (!widget.playing && _controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 20,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) {
+          final t = _controller.value * 6.28318;
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: List.generate(22, (i) {
+              final a = math.sin(t + i * 0.55).abs();
+              final b = math.sin(t * 0.5 + i * 1.3).abs();
+              final amp = 0.2 + 0.8 * ((a * 0.65 + b * 0.35));
+              final h = widget.playing ? 4.0 + 15.0 * amp : 4.0 + (i % 3) * 1.5;
+              return Container(
+                width: 3,
+                height: h.clamp(3.0, 20.0),
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                decoration: BoxDecoration(
+                  color: scheme.primary
+                      .withValues(alpha: widget.playing ? 0.85 : 0.35),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              );
+            }),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 播放页右侧/底部面板：歌词 / 评论 两个分栏。
+class _MediaPanel extends ConsumerStatefulWidget {
+  final Track track;
+  const _MediaPanel({required this.track});
+
+  @override
+  ConsumerState<_MediaPanel> createState() => _MediaPanelState();
+}
+
+class _MediaPanelState extends ConsumerState<_MediaPanel> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget chip(String label, int index) {
+      final selected = _tab == index;
+      return GestureDetector(
+        onTap: () => setState(() => _tab = index),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: selected
+                  ? scheme.primary
+                  : scheme.outlineVariant.withValues(alpha: 0.5),
+            ),
+            color: selected
+                ? scheme.primary.withValues(alpha: 0.12)
+                : Colors.transparent,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 13,
+              color: selected ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8, top: 2),
+          child: Row(
+            children: [
+              chip('歌词', 0),
+              const SizedBox(width: 8),
+              chip('评论', 1),
+            ],
+          ),
+        ),
+        Expanded(
+          child: IndexedStack(
+            index: _tab,
+            children: [
+              LyricsView(track: widget.track),
+              _CommentsView(track: widget.track),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 评论分栏：读取 B 站视频评论。
+class _CommentsView extends ConsumerStatefulWidget {
+  final Track track;
+  const _CommentsView({required this.track});
+
+  @override
+  ConsumerState<_CommentsView> createState() => _CommentsViewState();
+}
+
+class _CommentsViewState extends ConsumerState<_CommentsView> {
+  Future<List<BiliComment>>? _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CommentsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.track.id != widget.track.id) _load();
+  }
+
+  void _load() {
+    _future = ref.read(biliSourceProvider).fetchComments(widget.track);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Glass(
+      borderRadius: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      child: FutureBuilder<List<BiliComment>>(
+        future: _future,
+        builder: (context, snap) {
+          if (snap.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final items = snap.data ?? const <BiliComment>[];
+          if (items.isEmpty) {
+            return Center(
+              child: Text('暂时没有评论',
+                  style: TextStyle(color: scheme.onSurfaceVariant)),
+            );
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.all(8),
+            itemCount: items.length,
+            separatorBuilder: (_, __) => Divider(
+              height: 1,
+              color: scheme.outlineVariant.withValues(alpha: 0.35),
+            ),
+            itemBuilder: (context, i) {
+              final c = items[i];
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(c.user,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                                color: scheme.primary,
+                              )),
+                        ),
+                        Icon(Icons.thumb_up_alt_outlined,
+                            size: 13, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 3),
+                        Text('${c.likes}',
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                color: scheme.onSurfaceVariant)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(c.message,
+                        style: const TextStyle(fontSize: 13.5, height: 1.4)),
+                  ],
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }

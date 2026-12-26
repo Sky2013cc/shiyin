@@ -113,11 +113,27 @@ class AiService {
               receiveTimeout: const Duration(seconds: 90),
               sendTimeout: const Duration(seconds: 30),
               validateStatus: (_) => true,
+              headers: {
+                // 服务端只接受拾音官方客户端（严格 UA + 特定请求头）
+                'User-Agent': _clientUserAgent,
+                'X-Shiyin-Client': kShiyinClientHeader,
+              },
             ));
 
   final Dio _dio;
 
   static const String baseUrl = 'https://notrack.yuzucloud.xyz';
+  static const String kShiyinClientHeader = 'shiyin-music/1';
+  static String get _clientUserAgent {
+    final os = Platform.isAndroid
+        ? 'Android'
+        : Platform.isWindows
+            ? 'Windows'
+            : Platform.isIOS
+                ? 'iOS'
+                : 'Desktop';
+    return 'Shiyin/0.9.0 ($os; app.shiyin.music)';
+  }
   static const String model = 'notrack-c';
   static const String clientId = 'shiyin';
 

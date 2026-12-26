@@ -21,6 +21,65 @@ for rel in [
         s = s.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 26")
         open(p, "w", encoding="utf-8").write(s)
 
+# 1.5) 统一发布签名：从环境变量读取 keystore（CI 里由 GitHub Secrets 注入）
+def patch_signing(app_dir):
+    kts_env_cond = 'if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrEmpty())'
+    for rel in ("build.gradle.kts", "build.gradle"):
+        p = os.path.join(app_dir, rel)
+        if not os.path.exists(p):
+            continue
+        s = open(p, encoding="utf-8").read()
+        if "shiyinRelease" in s:
+            continue
+        is_kts = rel.endswith(".kts")
+        if is_kts:
+            block = (
+                '    signingConfigs {\n'
+                '        create("shiyinRelease") {\n'
+                '            ' + kts_env_cond + ' {\n'
+                '                storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH")!)\n'
+                '                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                '                keyAlias = System.getenv("ANDROID_KEY_ALIAS")\n'
+                '                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")\n'
+                '            }\n'
+                '        }\n'
+                '    }\n\n'
+                '    buildTypes {'
+            )
+            if "    buildTypes {" in s:
+                s = s.replace("    buildTypes {", block, 1)
+            s = s.replace(
+                'signingConfig = signingConfigs.getByName("debug")',
+                'signingConfig = signingConfigs.getByName(if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrEmpty()) "shiyinRelease" else "debug")',
+                1,
+            )
+        else:
+            block = (
+                '    signingConfigs {\n'
+                '        shiyinRelease {\n'
+                '            if (System.getenv("ANDROID_KEYSTORE_PATH")) {\n'
+                '                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n'
+                '                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                '                keyAlias System.getenv("ANDROID_KEY_ALIAS")\n'
+                '                keyPassword System.getenv("ANDROID_KEY_PASSWORD")\n'
+                '            }\n'
+                '        }\n'
+                '    }\n\n'
+                '    buildTypes {'
+            )
+            if "    buildTypes {" in s:
+                s = s.replace("    buildTypes {", block, 1)
+            s = s.replace(
+                'signingConfig signingConfigs.debug',
+                'signingConfig System.getenv("ANDROID_KEYSTORE_PATH") ? signingConfigs.shiyinRelease : signingConfigs.debug',
+                1,
+            )
+        open(p, "w", encoding="utf-8").write(s)
+        print("patched signing config in", rel)
+
+
+patch_signing(app_dir)
+
 # 2) Move MainActivity package path app/shiyin/shiyin -> app/shiyin/music
 kotlin_root = os.path.join(app_dir, "src", "main", "kotlin")
 old_dir = os.path.join(kotlin_root, "app", "shiyin", "shiyin")
@@ -42,6 +101,183 @@ for root, _dirs, files in os.walk(kotlin_root):
             s = s.replace(": FlutterActivity()", ": AudioServiceActivity()")
             open(p, "w", encoding="utf-8").write(s)
 
+# 2.5) 原生能力：桌面歌词悬浮窗 + 后台播放电池优化引导（MethodChannel app.shiyin/native）
+MAIN_ACTIVITY_KT = '''package app.shiyin.music
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : AudioServiceActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "app.shiyin/native")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasOverlayPermission" -> {
+                        val ok = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
+                        result.success(ok)
+                    }
+                    "requestOverlayPermission" -> {
+                        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+                            try {
+                                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                            } catch (_: Exception) {}
+                            result.success(false)
+                        } else {
+                            result.success(true)
+                        }
+                    }
+                    "lyricOverlay" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val text = call.argument<String>("text") ?: ""
+                        val playing = call.argument<Boolean>("playing") ?: false
+                        if (!enabled) {
+                            LyricOverlayService.stop(this)
+                            result.success(true)
+                        } else if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+                            result.success(false)
+                        } else {
+                            val i = Intent(this, LyricOverlayService::class.java)
+                                .putExtra("text", text)
+                                .putExtra("playing", playing)
+                            try { startService(i) } catch (_: Exception) {}
+                            result.success(true)
+                        }
+                    }
+                    "requestNotificationPermission" -> {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                            try {
+                                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+                            } catch (_: Exception) {}
+                        }
+                        result.success(true)
+                    }
+                    "requestIgnoreBatteryOptimization" -> {
+                        if (Build.VERSION.SDK_INT >= 23) {
+                            try {
+                                val pm = getSystemService(POWER_SERVICE) as PowerManager
+                                if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+}
+'''
+
+LYRIC_SERVICE_KT = '''package app.shiyin.music
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.IBinder
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.TextView
+
+class LyricOverlayService : Service() {
+    companion object {
+        @Volatile private var inst: LyricOverlayService? = null
+
+        fun update(text: String, playing: Boolean) {
+            inst?.applyText(text, playing)
+        }
+
+        fun stop(context: Context) {
+            try {
+                context.stopService(Intent(context, LyricOverlayService::class.java))
+            } catch (_: Exception) {}
+        }
+    }
+
+    private var tv: TextView? = null
+    private var wm: WindowManager? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        inst = this
+        wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val view = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setShadowLayer(6f, 0f, 2f, Color.BLACK)
+            setPadding(30, 12, 30, 12)
+            setBackgroundColor(Color.argb(120, 0, 0, 0))
+            maxLines = 2
+            gravity = Gravity.CENTER
+        }
+        tv = view
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            WindowManager.LayoutParams.TYPE_PHONE
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = 220
+        }
+        try { wm?.addView(view, lp) } catch (_: Exception) {}
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val text = intent?.getStringExtra("text") ?: ""
+        val playing = intent?.getBooleanExtra("playing", false) ?: false
+        applyText(text, playing)
+        return START_STICKY
+    }
+
+    private fun applyText(text: String, playing: Boolean) {
+        try {
+            tv?.text = if (text.isEmpty()) "♪ 拾音" else text
+            tv?.alpha = if (playing) 1f else 0.6f
+        } catch (_: Exception) {}
+    }
+
+    override fun onDestroy() {
+        try { tv?.let { wm?.removeView(it) } } catch (_: Exception) {}
+        inst = null
+        super.onDestroy()
+    }
+}
+'''
+
+try:
+    kt_dir = os.path.join(app_dir, "src", "main", "kotlin", "app", "shiyin", "music")
+    os.makedirs(kt_dir, exist_ok=True)
+    with open(os.path.join(kt_dir, "MainActivity.kt"), "w", encoding="utf-8") as f:
+        f.write(MAIN_ACTIVITY_KT)
+    with open(os.path.join(kt_dir, "LyricOverlayService.kt"), "w", encoding="utf-8") as f:
+        f.write(LYRIC_SERVICE_KT)
+    print("installed native overlay + MainActivity channel")
+except Exception as e:
+    print("native overlay install failed:", e)
+
 # 3) AndroidManifest: label + INTERNET + foreground service permissions
 manifest = os.path.join(app_dir, "src", "main", "AndroidManifest.xml")
 s = open(manifest, encoding="utf-8").read()
@@ -54,7 +290,9 @@ if "android.permission.INTERNET" not in s:
         '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />\n'
         '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />\n'
         '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n'
-        '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n\n'
+        '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n'
+        '    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />\n'
+        '    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />\n\n'
         "    <application",
         1,
     )
@@ -74,6 +312,9 @@ if "com.ryanheise.audioservice.AudioService" not in s:
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+        <service
+            android:name=".LyricOverlayService"
+            android:exported="false" />
     </application>""")
 if "supports-screens" not in s:
     s = s.replace(

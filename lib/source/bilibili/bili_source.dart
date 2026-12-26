@@ -235,13 +235,25 @@ class BiliSource implements MusicSource {
       throw const BiliApiException(-101, 'B 站登录已过期，请重新扫码登录');
     }
     final level = _map(data['level_info']);
+    // 新版 nav 接口把大会员信息放在 data.vip 里（type/status），旧字段 vipType/vipStatus 可能为 0
+    final vip = _map(data['vip']);
+    final vipType = (data['vipType'] as num?)?.toInt() ??
+        (data['vip_type'] as num?)?.toInt() ??
+        (vip['type'] as num?)?.toInt() ??
+        (vip['vipType'] as num?)?.toInt() ??
+        0;
+    final vipStatus = (data['vipStatus'] as num?)?.toInt() ??
+        (data['vip_status'] as num?)?.toInt() ??
+        (vip['status'] as num?)?.toInt() ??
+        (vip['vipStatus'] as num?)?.toInt() ??
+        0;
     return BiliUserInfo(
       mid: (data['mid'] as num?)?.toInt() ?? 0,
       name: data['uname'] as String? ?? '',
       face: _fixUrl(data['face'] as String?) ?? '',
       level: (level['current_level'] as num?)?.toInt() ?? 0,
-      vipType: (data['vipType'] as num?)?.toInt() ?? 0,
-      vipStatus: (data['vipStatus'] as num?)?.toInt() ?? 0,
+      vipType: vipType,
+      vipStatus: vipStatus,
     );
   }
 
@@ -481,22 +493,127 @@ class BiliSource implements MusicSource {
     final data = _map(json['data']);
     final aid = (data['aid'] as num?)?.toInt();
     final pages = _list(data['pages']);
-    if (pages.length <= 1) return [track];
-    final result = <Track>[];
-    for (var i = 0; i < pages.length; i++) {
-      final m = _map(pages[i]);
-      final cid = (m['cid'] as num?)?.toInt();
-      final part = m['part'] as String?;
-      final pageNo = (m['page'] as num?)?.toInt() ?? (i + 1);
-      result.add(track.copyWith(
-        id: 'bilibili:' + (track.bvid ?? '') + ':p' + pageNo.toString(),
-        aid: aid,
-        cid: cid,
-        page: pageNo,
-        pageTitle: part,
-      ));
+    if (pages.length > 1) {
+      final result = <Track>[];
+      for (var i = 0; i < pages.length; i++) {
+        final m = _map(pages[i]);
+        final cid = (m['cid'] as num?)?.toInt();
+        final part = m['part'] as String?;
+        final pageNo = (m['page'] as num?)?.toInt() ?? (i + 1);
+        result.add(track.copyWith(
+          id: 'bilibili:${track.bvid}:p$pageNo',
+          aid: aid,
+          cid: cid,
+          page: pageNo,
+          pageTitle: part,
+        ));
+      }
+      return result;
     }
+
+    // 单 P 视频：优先把「合集」加入队列，其次相关推荐（最多 15 首）
+    final result = <Track>[track];
+    final seen = <String>{track.bvid ?? ''};
+    final season = _map(data['ugc_season']);
+    final sections = _list(season['sections']);
+    for (final sec in sections) {
+      final episodes = _list(_map(sec)['episodes']);
+      for (final ep in episodes) {
+        final m = _map(ep);
+        final bvid = m['bvid'] as String? ?? '';
+        if (bvid.isEmpty || seen.contains(bvid)) continue;
+        seen.add(bvid);
+        final rawTitle = m['title'] as String? ?? '';
+        final arc = _map(m['arc']);
+        final owner = _map(m['owner'] ?? arc['author']);
+        final author = owner['name'] as String? ?? '';
+        final parsed = parseTrackTitle(rawTitle, author);
+        result.add(Track(
+          id: 'bilibili:$bvid:p1',
+          sourceId: id,
+          title: parsed.title,
+          artist: parsed.artist,
+          coverUrl: _fixUrl((m['pic'] ?? arc['pic']) as String?),
+          duration: Duration(seconds: (arc['duration'] as num?)?.toInt() ?? 0),
+          bvid: bvid,
+          aid: (m['aid'] as num?)?.toInt(),
+          cid: (m['cid'] as num?)?.toInt(),
+          page: 1,
+          rawTitle: rawTitle,
+          uploader: author,
+        ));
+        if (result.length >= 30) break;
+      }
+      if (result.length >= 30) break;
+    }
+    if (result.length > 1) return result;
+
+    try {
+      final related = await client.getJson(
+        '/x/web-interface/archive/related',
+        query: {'bvid': track.bvid},
+      );
+      final list = _list(related['data']);
+      for (final item in list) {
+        final m = _map(item);
+        final bvid = m['bvid'] as String? ?? '';
+        if (bvid.isEmpty || seen.contains(bvid)) continue;
+        seen.add(bvid);
+        final rawTitle = m['title'] as String? ?? '';
+        final owner = _map(m['owner']);
+        final author = owner['name'] as String? ?? '';
+        final parsed = parseTrackTitle(rawTitle, author);
+        result.add(Track(
+          id: 'bilibili:$bvid:p1',
+          sourceId: id,
+          title: parsed.title,
+          artist: parsed.artist,
+          coverUrl: _fixUrl(m['pic'] as String?),
+          duration: Duration(seconds: (m['duration'] as num?)?.toInt() ?? 0),
+          bvid: bvid,
+          aid: (m['aid'] as num?)?.toInt(),
+          cid: (m['cid'] as num?)?.toInt(),
+          page: 1,
+          rawTitle: rawTitle,
+          uploader: author,
+        ));
+        if (result.length >= 16) break;
+      }
+    } catch (_) {}
     return result;
+  }
+
+  /// 视频评论（播放页「评论」分栏用）。
+  Future<List<BiliComment>> fetchComments(Track track, {int page = 1}) async {
+    try {
+      final ids = await _resolveIds(track);
+      if (ids.aid <= 0) return const [];
+      final json = await client.getJson(
+        '/x/v2/reply',
+        query: {'type': 1, 'oid': ids.aid, 'sort': 2, 'ps': 20, 'pn': page},
+      );
+      final data = _map(json['data']);
+      final replies = _list(data['replies']);
+      final out = <BiliComment>[];
+      for (final item in replies) {
+        final m = _map(item);
+        final member = _map(m['member']);
+        final content = _map(m['content']);
+        final text = (content['message'] as String? ?? '').trim();
+        if (text.isEmpty) continue;
+        out.add(BiliComment(
+          user: member['uname'] as String? ?? 'UP 主或网友',
+          message: text,
+          likes: (m['like'] as num?)?.toInt() ?? 0,
+          avatar: _fixUrl(member['avatar'] as String?),
+          time: DateTime.fromMillisecondsSinceEpoch(
+              ((m['ctime'] as num?)?.toInt() ?? 0) * 1000),
+        ));
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
   }
 
   String _qualityLabel(int id) {
@@ -531,4 +648,22 @@ class BiliSource implements MusicSource {
     if (value is List) return value;
     return const [];
   }
+}
+
+
+/// 一条 B 站视频评论。
+class BiliComment {
+  final String user;
+  final String message;
+  final int likes;
+  final String? avatar;
+  final DateTime time;
+
+  const BiliComment({
+    required this.user,
+    required this.message,
+    required this.likes,
+    this.avatar,
+    required this.time,
+  });
 }

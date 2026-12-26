@@ -8,6 +8,7 @@ import '../ai/ai_quota_chip.dart';
 import '../ai/ai_terms_page.dart';
 import '../auth/login_page.dart';
 import '../effects/effects_page.dart';
+import 'playback_settings_page.dart';
 import 'update_flow.dart';
 
 class SettingsPage extends ConsumerWidget {
@@ -212,6 +213,43 @@ class SettingsPage extends ConsumerWidget {
                                   Text('音效与均衡器', style: TextStyle(fontWeight: FontWeight.w800)),
                                   SizedBox(height: 2),
                                   Text('预设音效 / 10 段自定义均衡器', style: TextStyle(fontSize: 12)),
+                                ],
+                              ),
+                            ),
+                            Icon(Icons.chevron_right_rounded, color: scheme.onSurfaceVariant),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Glass(
+                        borderRadius: 24,
+                        padding: const EdgeInsets.all(14),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                                builder: (_) => const PlaybackSettingsPage()),
+                          );
+                        },
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(16),
+                                color: scheme.primaryContainer,
+                              ),
+                              child: Icon(Icons.devices_rounded, color: scheme.onPrimaryContainer),
+                            ),
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('播放与设备', style: TextStyle(fontWeight: FontWeight.w800)),
+                                  SizedBox(height: 2),
+                                  Text('外部设备 / 常亮 / 音量均衡 / 边听边存 / 存储空间 / 网易云导入',
+                                      style: TextStyle(fontSize: 12)),
                                 ],
                               ),
                             ),

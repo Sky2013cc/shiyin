@@ -9,6 +9,7 @@ import '../features/ai/mood_dj_service.dart';
 import '../features/downloads/download_controller.dart';
 import '../features/effects/effects_controller.dart';
 import '../lyrics/bili_lyrics_provider.dart';
+import '../lyrics/local_lyrics_provider.dart';
 import '../lyrics/lrclib_provider.dart';
 import '../source/bilibili/bili_auth.dart';
 import '../source/bilibili/bili_client.dart';
@@ -51,6 +52,7 @@ final primarySourceProvider = Provider<MusicSource>((ref) {
 
 final lyricsServiceProvider = Provider<LyricsService>((ref) {
   final service = LyricsService();
+  service.register(LocalLyricsProvider());
   service.register(BiliSubtitleLyricsProvider(ref.read(biliSourceProvider)));
   service.register(LrclibProvider());
   return service;
@@ -61,6 +63,7 @@ final downloadControllerProvider =
   final controller = DownloadController(
     ref.read(biliSourceProvider),
     purifier: ref.read(purifierServiceProvider),
+    lyrics: ref.read(lyricsServiceProvider),
   );
   controller.init();
   return controller;

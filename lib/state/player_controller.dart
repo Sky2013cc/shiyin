@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:media_kit/media_kit.dart' hide Track;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/models/stream_info.dart';
 import '../core/models/track.dart';
 import '../core/source/source_api.dart';
 import '../features/effects/effects_controller.dart';
 import 'audio_handler.dart';
+import 'playback_settings.dart';
 import 'providers.dart';
+import '../features/downloads/download_controller.dart' show DownloadStatus;
 
 enum LoopMode { none, all, one }
 
@@ -116,14 +120,15 @@ class PlayerController extends StateNotifier<PlayerState>
       session.interruptionEventStream.listen((event) {
         if (event.begin) {
           _resumeAfterInterruption = state.playing;
-          if (state.playing) pause();
+          if (state.playing && PlaybackPrefs.externalAudioFocus) pause();
         } else {
           if (_resumeAfterInterruption) play();
           _resumeAfterInterruption = false;
         }
       });
+      // 拔出耳机 / 断开蓝牙：按设置自动暂停
       session.becomingNoisyEventStream.listen((_) {
-        if (state.playing) pause();
+        if (state.playing && PlaybackPrefs.externalAutoPause) pause();
       });
     } catch (_) {}
   }
@@ -211,7 +216,7 @@ class PlayerController extends StateNotifier<PlayerState>
     await _playIndex(index);
   }
 
-  Future<void> _playIndex(int index) async {
+  Future<void> _playIndex(int index, {bool countPlay = true}) async {
     final track = state.queue[index];
     _manualNext.remove(track.id);
     _currentStream = null;
@@ -226,6 +231,14 @@ class PlayerController extends StateNotifier<PlayerState>
     );
     _syncHandler();
     try {
+      // 先设好音效滤镜再 open：播放中改 mpv af 在 Android 上会
+      // 报 “Audio filter initialized failed!” 并导致声音卡顿/消失
+      await _applyEffect(_effectiveFilter());
+      _cancelFade();
+      try {
+        await _player.setVolume(PlaybackPrefs.fadeInOut ? 0 : 100);
+      } catch (_) {}
+      _fadeLevel = PlaybackPrefs.fadeInOut ? 0 : 1;
       final localPath = track.localPath;
       if (localPath != null && File(localPath).existsSync()) {
         await _player.open(Media(localPath), play: true);
@@ -238,8 +251,8 @@ class PlayerController extends StateNotifier<PlayerState>
           state = state.copyWith(loading: false, qualityLabel: stream.qualityLabel);
         }
       }
-      onTrackPlayed?.call(track);
-      await _applyEffect(AfFilterBus.current);
+      if (countPlay) onTrackPlayed?.call(track);
+      _fadeTo(1.0, ms: 320);
       if (mounted) {
         _syncHandler();
       }
@@ -252,7 +265,22 @@ class PlayerController extends StateNotifier<PlayerState>
   }
 
   Future<void> applyEffectFilter(String filter) async {
-    await _applyEffect(filter);
+    // 播放中不直接改 mpv 的 af（Android 上会初始化失败导致静音），
+    // 而是用新滤镜重开当前曲目并恢复进度。没在播时下次 open 前自然生效。
+    if (state.currentTrack != null && state.index >= 0) {
+      await reloadCurrent();
+    }
+  }
+
+  /// 音效滤镜 + 音量均衡（dynaudnorm）。
+  String _effectiveFilter() {
+    var f = AfFilterBus.current;
+    if (!PlaybackPrefs.normalizeVolume) return f;
+    const norm = 'dynaudnorm=f=250:g=15';
+    if (f.startsWith('lavfi=[') && f.endsWith(']')) {
+      return '${f.substring(0, f.length - 1)},$norm]';
+    }
+    return 'lavfi=[$norm]';
   }
 
   Future<void> _applyEffect(String filter) async {
@@ -268,7 +296,7 @@ class PlayerController extends StateNotifier<PlayerState>
     if (state.index < 0 || state.index >= state.queue.length) return;
     final wasPlaying = state.playing;
     final position = state.position;
-    await _playIndex(state.index);
+    await _playIndex(state.index, countPlay: false);
     if (position.inSeconds > 2) {
       await _player.seek(position);
     }
@@ -300,15 +328,72 @@ class PlayerController extends StateNotifier<PlayerState>
     });
   }
 
+  // ── 淡入淡出 ──
+  Timer? _fadeTimer;
+  double _fadeLevel = 1.0;
+
+  void _cancelFade() {
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+  }
+
+  void _fadeTo(double target, {int ms = 260}) {
+    _cancelFade();
+    target = target.clamp(0.0, 1.0);
+    if (!PlaybackPrefs.fadeInOut) {
+      _fadeLevel = target;
+      try {
+        _player.setVolume(target * 100);
+      } catch (_) {}
+      return;
+    }
+    const steps = 12;
+    final stepMs = (ms / steps).round().clamp(8, 120);
+    final start = _fadeLevel;
+    var i = 0;
+    _fadeTimer = Timer.periodic(Duration(milliseconds: stepMs), (t) {
+      i++;
+      final v = (start + (target - start) * (i / steps)).clamp(0.0, 1.0);
+      _fadeLevel = v;
+      try {
+        _player.setVolume(v * 100);
+      } catch (_) {}
+      if (i >= steps) {
+        t.cancel();
+        _fadeTimer = null;
+      }
+    });
+  }
+
   @override
   Future<void> play() async {
     if (state.currentTrack == null) return;
     await _player.play();
+    _fadeTo(1.0, ms: 240);
   }
 
   @override
   Future<void> pause() async {
+    final fade = PlaybackPrefs.fadeInOut && state.playing;
+    if (fade) {
+      _fadeTo(0.0, ms: 180);
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+    }
     await _player.pause();
+  }
+
+  Future<void> seekRelative(Duration offset) async {
+    final max = state.duration.inMilliseconds;
+    var ms = state.position.inMilliseconds + offset.inMilliseconds;
+    if (ms < 0) ms = 0;
+    if (max > 0 && ms > max) ms = max;
+    await _player.seek(Duration(milliseconds: ms));
+  }
+
+  @override
+  Future<void> skipToQueueItem(int index) async {
+    if (index < 0 || index >= state.queue.length) return;
+    await playAt(index);
   }
 
   @override
@@ -455,13 +540,52 @@ final playerControllerProvider =
     StateNotifierProvider<PlayerController, PlayerState>((ref) {
   return PlayerController(
     ref.read(primarySourceProvider),
-    onTrackPlayed: (track) {
+    onTrackPlayed: (track) async {
       final effects = ref.read(effectsControllerProvider);
       if (effects.isAi && effects.aiTuning?.trackId != track.id) {
         // AI 调音针对单曲，切歌后自动关闭
         ref.read(effectsControllerProvider.notifier).selectPreset('off');
       }
       ref.read(historyControllerProvider.notifier).add(track);
+      await _autoCacheIfFrequent(ref, track);
     },
   );
 });
+
+
+/// 边听边存：同一首歌播放满 3 次后自动缓存（仅当开关开启时）。
+Future<void> _autoCacheIfFrequent(Ref ref, Track track) async {
+  if (!PlaybackPrefs.autoCacheFrequent) return;
+  if (track.localPath != null && track.localPath!.isNotEmpty) return;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    Map<String, dynamic> counts = {};
+    final raw = prefs.getString('play_counts_v1');
+    if (raw != null && raw.isNotEmpty) {
+      final v = jsonDecode(raw);
+      if (v is Map) counts = Map<String, dynamic>.from(v);
+    }
+    final n = (counts[track.id] as num?)?.toInt() ?? 0;
+    counts[track.id] = n + 1;
+    // 只保留最近 300 条计数，避免无限增长
+    if (counts.length > 300) {
+      final entries = counts.entries.toList()
+        ..sort((a, b) => ((b.value as num?) ?? 0).compareTo((a.value as num?) ?? 0));
+      counts = Map.fromEntries(entries.take(300));
+    }
+    await prefs.setString('play_counts_v1', jsonEncode(counts));
+    if (n + 1 < 3) return;
+    final tasks = ref.read(downloadControllerProvider);
+    final busy = tasks.any((t) =>
+        t.track.id == track.id &&
+        (t.status == DownloadStatus.queued ||
+            t.status == DownloadStatus.downloading ||
+            t.status == DownloadStatus.done));
+    if (busy) return;
+    await ref.read(downloadControllerProvider.notifier).downloadTrack(
+          track,
+          quality: ref.read(settingsControllerProvider),
+          purify: false,
+        );
+  } catch (_) {}
+}

@@ -8,6 +8,8 @@ abstract interface class PlayerCommandTarget {
   Future<void> seek(Duration position);
   Future<void> skipToNext();
   Future<void> skipToPrevious();
+  Future<void> seekRelative(Duration offset);
+  Future<void> skipToQueueItem(int index);
 }
 
 class ShiyinAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
@@ -38,6 +40,18 @@ class ShiyinAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   @override
   Future<void> skipToPrevious() async => _target?.skipToPrevious();
+
+  @override
+  Future<void> rewind() async =>
+      _target?.seekRelative(const Duration(seconds: -10));
+
+  @override
+  Future<void> fastForward() async =>
+      _target?.seekRelative(const Duration(seconds: 10));
+
+  @override
+  Future<void> skipToQueueItem(int index) async =>
+      _target?.skipToQueueItem(index);
 
   void setQueueTracks(List<Track> tracks) {
     final items = tracks
@@ -73,7 +87,9 @@ class ShiyinAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
     final controls = <MediaControl>[
       if (index > 0) MediaControl.skipToPrevious,
+      MediaControl.rewind,
       playing ? MediaControl.pause : MediaControl.play,
+      MediaControl.fastForward,
       if (index + 1 < total) MediaControl.skipToNext,
       MediaControl.stop,
     ];
@@ -98,6 +114,8 @@ class ShiyinAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         MediaAction.stop,
         MediaAction.skipToNext,
         MediaAction.skipToPrevious,
+        MediaAction.rewind,
+        MediaAction.fastForward,
       },
       androidCompactActionIndices: compact.take(3).toList(growable: false),
       processingState: loading

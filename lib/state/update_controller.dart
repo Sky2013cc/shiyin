@@ -201,15 +201,21 @@ class UpdateController extends StateNotifier<UpdateState> {
         final base = await getTemporaryDirectory();
         file = File('${base.path}/shiyin-${info.version}.apk');
       }
-      if (await file.exists() && await file.length() > 1024 * 1024) {
-        // 已下载过
-      } else {
+      var valid = await _isUsablePackage(file, info);
+      if (!valid) {
+        if (await file.exists()) {
+          await file.delete();
+        }
+        final part = File('${file.path}.part');
+        if (await part.exists()) await part.delete();
         final resp = await _dio.get<ResponseBody>(
           info.downloadUrl,
           options: Options(
             responseType: ResponseType.stream,
             followRedirects: true,
             validateStatus: (_) => true,
+            receiveTimeout: const Duration(minutes: 10),
+            headers: {'Accept': 'application/octet-stream'},
           ),
           onReceiveProgress: (received, total) {
             if (!mounted) return;
@@ -222,12 +228,28 @@ class UpdateController extends StateNotifier<UpdateState> {
         if ((resp.statusCode ?? 0) != 200 || resp.data == null) {
           throw StateError('下载失败 HTTP ${resp.statusCode}');
         }
-        final sink = file.openWrite();
+        final sink = part.openWrite();
+        var written = 0;
         await for (final chunk in resp.data!.stream) {
           sink.add(chunk);
+          written += chunk.length;
         }
         await sink.flush();
         await sink.close();
+        if (written < 1024 * 1024) {
+          await part.delete();
+          throw StateError('安装包下载不完整（只有 $written 字节）');
+        }
+        if (info.size > 0 && written != info.size) {
+          await part.delete();
+          throw StateError('安装包大小不符（$written / ${info.size}），已删除，请重试');
+        }
+        await part.rename(file.path);
+        valid = await _isUsablePackage(file, info);
+        if (!valid) {
+          await file.delete();
+          throw StateError('安装包校验失败（不是有效的 APK/ZIP），请重试');
+        }
       }
       if (mounted) {
         state = state.copyWith(phase: UpdatePhase.ready, progress: 1, apkPath: file.path);
@@ -238,11 +260,34 @@ class UpdateController extends StateNotifier<UpdateState> {
           await Process.run('explorer.exe', ['/select,', file.path]);
         } catch (_) {}
       } else {
-        await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
+        final result = await OpenFilex.open(
+          file.path,
+          type: 'application/vnd.android.package-archive',
+        );
+        if (result.type != ResultType.done) {
+          throw StateError('无法调起安装器：${result.message}');
+        }
       }
     } catch (e) {
       if (mounted) state = state.copyWith(phase: UpdatePhase.error, error: e.toString());
       rethrow;
+    }
+  }
+
+  /// 校验下载好的安装包：大小匹配（如已知）、ZIP 魔数 PK\x03\x04。
+  Future<bool> _isUsablePackage(File file, UpdateInfo info) async {
+    try {
+      if (!await file.exists()) return false;
+      final len = await file.length();
+      if (len < 1024 * 1024) return false;
+      if (info.size > 0 && len != info.size) return false;
+      final raf = await file.open();
+      final head = await raf.read(4);
+      await raf.close();
+      if (head.length < 4) return false;
+      return head[0] == 0x50 && head[1] == 0x4B && head[2] == 0x03 && head[3] == 0x04;
+    } catch (_) {
+      return false;
     }
   }
 }

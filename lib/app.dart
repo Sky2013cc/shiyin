@@ -1,6 +1,7 @@
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/models/track.dart';
@@ -10,11 +11,13 @@ import 'features/player/player_page.dart';
 import 'features/search/search_page.dart';
 import 'features/settings/update_flow.dart';
 import 'state/player_controller.dart';
+import 'state/playback_settings.dart';
 import 'state/providers.dart';
 import 'ui/ambient_background.dart';
 import 'ui/glass.dart';
 import 'ui/glass_nav_bar.dart';
 import 'ui/theme.dart';
+import 'features/player/native_bridge.dart';
 
 class ShiyinApp extends ConsumerWidget {
   const ShiyinApp({super.key});
@@ -48,9 +51,71 @@ class ShiyinApp extends ConsumerWidget {
               child: child ?? const SizedBox.shrink(),
             );
           },
-          home: const HomeShell(),
+          home: const _SplashGate(),
         );
       },
+    );
+  }
+}
+
+/// 启动页：先展示品牌页约 1.1 秒，再淡入主界面。
+class _SplashGate extends StatefulWidget {
+  const _SplashGate();
+
+  @override
+  State<_SplashGate> createState() => _SplashGateState();
+}
+
+class _SplashGateState extends State<_SplashGate> {
+  bool _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.delayed(const Duration(milliseconds: 1100), () {
+      if (mounted) setState(() => _done = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 420),
+      child: _done
+          ? const HomeShell()
+          : Scaffold(
+              key: const ValueKey('splash'),
+              backgroundColor: scheme.surface,
+              body: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 96,
+                      height: 96,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(32),
+                        color: scheme.primaryContainer,
+                      ),
+                      child: Icon(Icons.graphic_eq_rounded,
+                          size: 52, color: scheme.onPrimaryContainer),
+                    ),
+                    const SizedBox(height: 20),
+                    Text('拾音',
+                        style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 4,
+                            )),
+                    const SizedBox(height: 6),
+                    Text('SoundPick · 听见喜欢的每一首',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            )),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }
@@ -66,6 +131,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   final PageController _pageController = PageController();
   final ValueNotifier<double> _pagePosition = ValueNotifier<double>(0);
   int _index = 0;
+  bool _wakelockOn = false;
 
   static const _pages = <Widget>[
     DiscoverPage(),
@@ -86,7 +152,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     super.initState();
     _pageController.addListener(_onPageScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) maybeAutoCheckUpdate(context, ref);
+      if (mounted) {
+        maybeAutoCheckUpdate(context, ref);
+        NativeBridge.requestNotificationPermission();
+      }
     });
   }
 
@@ -147,10 +216,25 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
+  void _applyWakelock(bool on) {
+    if (on == _wakelockOn) return;
+    _wakelockOn = on;
+    try {
+      if (on) {
+        WakelockPlus.enable();
+      } else {
+        WakelockPlus.disable();
+      }
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     final player = ref.watch(playerControllerProvider);
     final track = player.currentTrack;
+    final playback = ref.watch(playbackSettingsProvider);
+    // 播放页常亮
+    _applyWakelock(_index == 3 && playback.keepAwake);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: LayoutBuilder(
