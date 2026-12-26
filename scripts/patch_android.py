@@ -50,7 +50,7 @@ def patch_signing(app_dir):
                 s = s.replace("    buildTypes {", block, 1)
             s = s.replace(
                 'signingConfig = signingConfigs.getByName("debug")',
-                'signingConfig = signingConfigs.getByName(if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrEmpty()) "shiyinRelease" else "debug")',
+                'val signingConfigName = if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrEmpty()) "shiyinRelease" else "debug"\n            signingConfig = signingConfigs.getByName(signingConfigName)',
                 1,
             )
         else:
