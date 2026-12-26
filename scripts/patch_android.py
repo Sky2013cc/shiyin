@@ -74,6 +74,7 @@ def patch_signing(app_dir):
                 'signingConfig System.getenv("ANDROID_KEYSTORE_PATH") ? signingConfigs.shiyinRelease : signingConfigs.debug',
                 1,
             )
+        s = s.replace(chr(92) + chr(34), chr(34))
         open(p, "w", encoding="utf-8").write(s)
         print("patched signing config in", rel)
 
