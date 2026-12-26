@@ -24,6 +24,8 @@ jobs:
           flutter create --platforms=android --org app.shiyin --project-name shiyin /tmp/shiyin_gen
           cp -r /tmp/shiyin_gen/android ./android
           python3 scripts/patch_android.py ./android
+      - name: Show patched gradle (debug)
+        run: nl -ba android/app/build.gradle.kts | sed -n '1,60p'
       - name: Install dependencies
         run: flutter pub get
       - name: Analyze

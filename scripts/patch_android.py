@@ -23,7 +23,7 @@ for rel in [
 
 # 1.5) 统一发布签名：从环境变量读取 keystore（CI 里由 GitHub Secrets 注入）
 def patch_signing(app_dir):
-    kts_env_cond = 'if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrEmpty())'
+    import re
     for rel in ("build.gradle.kts", "build.gradle"):
         p = os.path.join(app_dir, rel)
         if not os.path.exists(p):
@@ -32,49 +32,44 @@ def patch_signing(app_dir):
         if "shiyinRelease" in s:
             continue
         is_kts = rel.endswith(".kts")
+        m = re.search(r'^([ \t]*)buildTypes\s*\{', s, re.M)
+        if not m:
+            continue
+        ind = m.group(1)
         if is_kts:
             block = (
-                '    signingConfigs {\n'
-                '        create("shiyinRelease") {\n'
-                '            ' + kts_env_cond + ' {\n'
-                '                storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH")!)\n'
-                '                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
-                '                keyAlias = System.getenv("ANDROID_KEY_ALIAS")\n'
-                '                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")\n'
-                '            }\n'
-                '        }\n'
-                '    }\n\n'
-                '    buildTypes {'
+                ind + 'signingConfigs {\n'
+                + ind + '    create("shiyinRelease") {\n'
+                + ind + '        if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrEmpty()) {\n'
+                + ind + '            storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH")!!)\n'
+                + ind + '            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                + ind + '            keyAlias = System.getenv("ANDROID_KEY_ALIAS")\n'
+                + ind + '            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")\n'
+                + ind + '        }\n'
+                + ind + '    }\n'
+                + ind + '}\n\n'
+                + ind + 'buildTypes {'
             )
-            if "    buildTypes {" in s:
-                s = s.replace("    buildTypes {", block, 1)
-            s = s.replace(
-                'signingConfig = signingConfigs.getByName("debug")',
-                'val signingConfigName = if (!System.getenv("ANDROID_KEYSTORE_PATH").isNullOrEmpty()) "shiyinRelease" else "debug"\n            signingConfig = signingConfigs.getByName(signingConfigName)',
-                1,
-            )
+            s = s[:m.start()] + block + s[m.end():]
+            s = re.sub(r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+                       'signingConfig = signingConfigs.getByName("shiyinRelease")', s, count=1)
         else:
             block = (
-                '    signingConfigs {\n'
-                '        shiyinRelease {\n'
-                '            if (System.getenv("ANDROID_KEYSTORE_PATH")) {\n'
-                '                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n'
-                '                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
-                '                keyAlias System.getenv("ANDROID_KEY_ALIAS")\n'
-                '                keyPassword System.getenv("ANDROID_KEY_PASSWORD")\n'
-                '            }\n'
-                '        }\n'
-                '    }\n\n'
-                '    buildTypes {'
+                ind + 'signingConfigs {\n'
+                + ind + '    shiyinRelease {\n'
+                + ind + '        if (System.getenv("ANDROID_KEYSTORE_PATH")) {\n'
+                + ind + '            storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n'
+                + ind + '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n'
+                + ind + '            keyAlias System.getenv("ANDROID_KEY_ALIAS")\n'
+                + ind + '            keyPassword System.getenv("ANDROID_KEY_PASSWORD")\n'
+                + ind + '        }\n'
+                + ind + '    }\n'
+                + ind + '}\n\n'
+                + ind + 'buildTypes {'
             )
-            if "    buildTypes {" in s:
-                s = s.replace("    buildTypes {", block, 1)
-            s = s.replace(
-                'signingConfig signingConfigs.debug',
-                'signingConfig System.getenv("ANDROID_KEYSTORE_PATH") ? signingConfigs.shiyinRelease : signingConfigs.debug',
-                1,
-            )
-        s = s.replace(chr(92) + chr(34), chr(34))
+            s = s[:m.start()] + block + s[m.end():]
+            s = re.sub(r'signingConfig\s+signingConfigs\.debug',
+                       'signingConfig System.getenv("ANDROID_KEYSTORE_PATH") ? signingConfigs.shiyinRelease : signingConfigs.debug', s, count=1)
         open(p, "w", encoding="utf-8").write(s)
         print("patched signing config in", rel)
 
