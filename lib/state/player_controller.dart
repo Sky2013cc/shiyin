@@ -135,6 +135,18 @@ class PlayerController extends StateNotifier<PlayerState>
 
   Future<void> _handleStreamError(String message) async {
     if (!mounted || message.isEmpty) return;
+    // 万一某台设备的 libmpv 不支持滤镜：宁可不加音效，也要保证能正常播放
+    if (message.toLowerCase().contains('filter') && !_effectFailed) {
+      _effectFailed = true;
+      try {
+        final platform = _player.platform;
+        if (platform is NativePlayer) await platform.setProperty('af', '');
+      } catch (_) {}
+      if (state.currentTrack != null && state.index >= 0) {
+        await _playIndex(state.index, countPlay: false);
+        return;
+      }
+    }
     final stream = _currentStream;
     if (stream != null && _backupIndex < stream.backupUrls.length) {
       final url = stream.backupUrls[_backupIndex++];
@@ -153,6 +165,7 @@ class PlayerController extends StateNotifier<PlayerState>
   StreamInfo? _currentStream;
   int _backupIndex = 0;
   bool _resumeAfterInterruption = false;
+  bool _effectFailed = false;
   final Set<String> _manualNext = <String>{};
 
   Future<void> playTracks(List<Track> tracks, int startIndex) async {
@@ -233,7 +246,7 @@ class PlayerController extends StateNotifier<PlayerState>
     try {
       // 先设好音效滤镜再 open：播放中改 mpv af 在 Android 上会
       // 报 “Audio filter initialized failed!” 并导致声音卡顿/消失
-      await _applyEffect(_effectiveFilter());
+      await _applyEffect(_effectFailed ? '' : _effectiveFilter());
       _cancelFade();
       try {
         await _player.setVolume(PlaybackPrefs.fadeInOut ? 0 : 100);
@@ -265,6 +278,7 @@ class PlayerController extends StateNotifier<PlayerState>
   }
 
   Future<void> applyEffectFilter(String filter) async {
+    _effectFailed = false;
     // 播放中不直接改 mpv 的 af（Android 上会初始化失败导致静音），
     // 而是用新滤镜重开当前曲目并恢复进度。没在播时下次 open 前自然生效。
     if (state.currentTrack != null && state.index >= 0) {
@@ -272,10 +286,12 @@ class PlayerController extends StateNotifier<PlayerState>
     }
   }
 
-  /// 音效滤镜 + 音量均衡（dynaudnorm）。
+  /// 音效滤镜 + 音量均衡。
+  /// Android 的 libmpv 只带 equalizer 滤波器，dynaudnorm 不存在，
+  /// 因此音量均衡只在桌面端（Windows）拼接，Android 不加任何额外滤镜。
   String _effectiveFilter() {
     var f = AfFilterBus.current;
-    if (!PlaybackPrefs.normalizeVolume) return f;
+    if (!PlaybackPrefs.normalizeVolume || Platform.isAndroid) return f;
     const norm = 'dynaudnorm=f=250:g=15';
     if (f.startsWith('lavfi=[') && f.endsWith(']')) {
       return '${f.substring(0, f.length - 1)},$norm]';

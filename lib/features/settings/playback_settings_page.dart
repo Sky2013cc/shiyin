@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -137,13 +139,14 @@ class PlaybackSettingsPage extends ConsumerWidget {
                           s.allowCellular,
                           ctrl.setAllowCellular,
                         ),
-                        _sw(
-                          context,
-                          '音量均衡',
-                          '自动拉平大小声，防止一会儿震耳一会儿听不清',
-                          s.normalizeVolume,
-                          applyNormalize,
-                        ),
+                        if (!Platform.isAndroid)
+                          _sw(
+                            context,
+                            '音量均衡',
+                            '自动拉平大小声，防止一会儿震耳一会儿听不清',
+                            s.normalizeVolume,
+                            applyNormalize,
+                          ),
                         _sw(
                           context,
                           '淡入淡出',

@@ -163,12 +163,10 @@ String buildAfFilter({
     if (g == 0) continue;
     parts.add('equalizer=f=${kEqBands[i]}:t=q:w=1.4:g=$g');
   }
-  if (stereo > 1.01) {
-    parts.add('extrastereo=m=${stereo.toStringAsFixed(2)}');
-  }
-  if (echo) {
-    parts.add('aecho=0.8:0.7:40|80:0.25|0.12');
-  }
+  // 注意：media_kit Android 自带的 libmpv 只编译了 equalizer 滤波器，
+  // extrastereo / aecho / dynaudnorm 都不存在，写上会直接
+  // “Audio filter initialized failed!” 并导致整首歌放不出来。
+  // 所以声场/回声参数目前只保留在模型里，滤镜链只发 equalizer。
   if (parts.isEmpty) return '';
   return 'lavfi=[${parts.join(',')}]';
 }

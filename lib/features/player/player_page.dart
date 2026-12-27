@@ -182,10 +182,10 @@ class PlayerPage extends ConsumerWidget {
                   color: scheme.onSurfaceVariant,
                 )),
         const SizedBox(height: 6),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          runSpacing: 8,
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             _MiniChip(
               icon: Icons.speed_rounded,
@@ -202,6 +202,7 @@ class PlayerPage extends ConsumerWidget {
                   : _sleepLabel(state.sleepAt!),
               onTap: () => _showSleepSheet(context, controller),
             ),
+            const SizedBox(width: 8),
             _MiniChip(
               icon: Icons.auto_fix_high_rounded,
               label: effects.isAi && effects.aiTuning?.trackId == track.id
@@ -210,6 +211,7 @@ class PlayerPage extends ConsumerWidget {
               onTap: () => _openAiTuning(context, ref, track),
             ),
           ],
+          ),
         ),
         if (state.error != null)
           Padding(
@@ -228,7 +230,7 @@ class PlayerPage extends ConsumerWidget {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: _Waveform(playing: state.playing),
           ),
           Slider(
@@ -336,18 +338,19 @@ class PlayerPage extends ConsumerWidget {
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 720;
           if (!wide) {
+            final coverSize = (constraints.maxHeight * 0.23).clamp(96.0, 168.0);
             return Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
               child: Column(
                 children: [
                   header,
-                  const SizedBox(height: 10),
-                  cover(196),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 4),
+                  cover(coverSize),
+                  const SizedBox(height: 6),
                   titleBlock,
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   controls,
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 4),
                   Expanded(child: _MediaPanel(track: track)),
                 ],
               ),
@@ -932,7 +935,7 @@ class _WaveformState extends State<_Waveform> with SingleTickerProviderStateMixi
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 20,
+      height: 14,
       child: AnimatedBuilder(
         animation: _controller,
         builder: (context, _) {
@@ -944,10 +947,10 @@ class _WaveformState extends State<_Waveform> with SingleTickerProviderStateMixi
               final a = math.sin(t + i * 0.55).abs();
               final b = math.sin(t * 0.5 + i * 1.3).abs();
               final amp = 0.2 + 0.8 * ((a * 0.65 + b * 0.35));
-              final h = widget.playing ? 4.0 + 15.0 * amp : 4.0 + (i % 3) * 1.5;
+              final h = widget.playing ? 3.0 + 11.0 * amp : 3.0 + (i % 3) * 1.2;
               return Container(
                 width: 3,
-                height: h.clamp(3.0, 20.0),
+                height: h.clamp(2.0, 14.0),
                 margin: const EdgeInsets.symmetric(horizontal: 2),
                 decoration: BoxDecoration(
                   color: scheme.primary
