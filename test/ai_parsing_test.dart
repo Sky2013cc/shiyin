@@ -37,8 +37,9 @@ void main() {
     expect(RegExp(r'equalizer=').allMatches(filter).length, 2);
     expect(filter, contains('f=125'));
     expect(filter, contains('g=-3'));
-    expect(filter, contains('extrastereo=m=1.20'));
-    expect(filter, contains('aecho='));
+    // Android 的 libmpv 只有 equalizer；声场/回声滤镜会让音频初始化失败
+    expect(filter, isNot(contains('extrastereo')));
+    expect(filter, isNot(contains('aecho')));
   });
 
   test('buildAfFilter returns empty string for flat response', () {
