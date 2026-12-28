@@ -73,7 +73,7 @@ Future<void> showUpdateDialog(BuildContext context, WidgetRef ref) async {
                       downloading
                           ? '正在下载 ${(state.progress * 100).toStringAsFixed(0)}%…'
                           : (Platform.isWindows
-                              ? '已下载到下载文件夹，解压后替换旧版即可'
+                              ? '已下载完成，已在资源管理器中定位，解压后替换旧版即可'
                               : '下载完成，请在系统安装界面确认'),
                       style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
                             color: scheme.onSurfaceVariant,
@@ -89,6 +89,13 @@ Future<void> showUpdateDialog(BuildContext context, WidgetRef ref) async {
               ),
             ),
             actions: [
+              if (info != null && downloading)
+                TextButton(
+                  onPressed: () => dialogRef
+                      .read(updateControllerProvider.notifier)
+                      .cancelDownload(),
+                  child: const Text('取消下载'),
+                ),
               if (info != null && !downloading)
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),
@@ -219,6 +226,15 @@ class _UpdateCardState extends ConsumerState<UpdateCard> {
               ),
             ],
           ),
+          if (!UpdateController.isUpdateSupported) ...[
+            const SizedBox(height: 4),
+            Text(
+              UpdateController.unsupportedPlatformMessage,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+            ),
+          ],
           const SizedBox(height: 4),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

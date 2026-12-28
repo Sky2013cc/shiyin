@@ -4,20 +4,55 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
-  build:
+  # 先跑静态检查、测试和版本一致性校验，不过就不构建、不发版。
+  check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v4.2.2
+      # Release tag 必须与 pubspec 的 version（含 +build）完全一致，
+      # 否则应用内更新检测会漏报或死循环。发版 tag 形如 v0.9.1+11。
+      - name: Verify release tag matches pubspec version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(sed -n 's/^version:[[:space:]]*//p' pubspec.yaml | head -n 1 | tr -d '[:space:]"' | tr -d "'")"
+          echo "tag=$tag pubspec=$version"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Release tag v$tag 与 pubspec.yaml version $version 不一致，请改 tag 或 pubspec 后重新发版"
+            exit 1
+          fi
+      - uses: subosito/flutter-action@v2.24.0
+        with:
+          channel: stable
+          flutter-version: '3.47.0'
+          cache: true
+      - name: Install dependencies
+        run: flutter pub get
+      # warning 拦截合并/发版，info 只提示不拦。
+      # Flutter 与 Actions 版本均已固定，升级时手动改这里并验证。
+      - name: Analyze
+        run: flutter analyze --fatal-warnings --no-fatal-infos
+      - name: Test
+        run: flutter test
+
+  build:
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-java@v4.7.0
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@v2.24.0
         with:
           channel: stable
+          flutter-version: '3.47.0'
           cache: true
       - name: Generate Android platform files
         run: |
@@ -28,8 +63,6 @@ jobs:
         run: nl -ba android/app/build.gradle.kts | sed -n '1,60p'
       - name: Install dependencies
         run: flutter pub get
-      - name: Analyze
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - name: Decode signing keystore
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -37,25 +70,33 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/shiyin-release.jks"
           fi
+      # PR（尤其 fork）拿不到签名 secret，构建 debug 包验证能编译；
+      # push / tag / 手动触发仍构建正式 release 包。
+      - name: Build debug APK (PR)
+        if: github.event_name == 'pull_request'
+        run: flutter build apk --debug --split-per-abi
       - name: Build release APK
+        if: github.event_name != 'pull_request'
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/shiyin-release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: flutter build apk --release --split-per-abi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: shiyin-apk
           path: build/app/outputs/flutter-apk/*.apk
 
   windows:
+    needs: check
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@v4.2.2
+      - uses: subosito/flutter-action@v2.24.0
         with:
           channel: stable
+          flutter-version: '3.47.0'
           cache: true
       - name: Generate Windows platform files
         shell: pwsh
@@ -73,7 +114,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dist/shiyin-windows-x64.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: shiyin-windows
           path: dist/shiyin-windows-x64.zip
@@ -85,15 +126,15 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           name: shiyin-apk
           path: apk
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           name: shiyin-windows
           path: windows
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v2.3.2
         with:
           files: |
             apk/*.apk
