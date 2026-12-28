@@ -29,6 +29,8 @@ class _AiTermsPageState extends ConsumerState<AiTermsPage> {
   bool _submitting = false;
   String? _submitError;
   bool _alreadyReady = false;
+  bool _keyInvalid = false;
+  bool _reregisterMode = false;
 
   @override
   void initState() {
@@ -84,6 +86,7 @@ class _AiTermsPageState extends ConsumerState<AiTermsPage> {
       _terms = terms;
       _loading = false;
       _alreadyReady = ai.isReadyFor(terms.version);
+      _keyInvalid = ai.keyInvalid;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -184,7 +187,7 @@ class _AiTermsPageState extends ConsumerState<AiTermsPage> {
     }
     final terms = _terms!;
     final ai = ref.read(aiServiceProvider);
-    final showStatus = _alreadyReady && widget.forceRead;
+    final showStatus = (_alreadyReady && widget.forceRead) || _keyInvalid;
     return ListView(
       controller: _scrollController,
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
@@ -204,19 +207,29 @@ class _AiTermsPageState extends ConsumerState<AiTermsPage> {
                       borderRadius: BorderRadius.circular(14),
                       color: scheme.primaryContainer,
                     ),
-                    child: Icon(Icons.verified_user_outlined,
-                        color: scheme.onPrimaryContainer, size: 22),
+                    child: Icon(
+                        _keyInvalid
+                            ? Icons.key_off_outlined
+                            : Icons.verified_user_outlined,
+                        color: scheme.onPrimaryContainer,
+                        size: 22),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('已同意当前版本 · AI 密钥已注册',
-                            style: TextStyle(fontWeight: FontWeight.w800)),
+                        Text(
+                            _keyInvalid
+                                ? '本地密钥已失效 · 请重新注册'
+                                : '已同意当前版本 · AI 密钥已注册',
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w800)),
                         const SizedBox(height: 2),
                         Text(
-                          '${AiService.model} · 密钥 ${ai.maskedKey} · 版本 ${terms.version}',
+                          _keyInvalid
+                              ? '${AiService.model} · 失效密钥已清除 · 阅读到底部后可重新注册'
+                              : '${AiService.model} · 密钥 ${ai.maskedKey} · 版本 ${terms.version}',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                 color: scheme.onSurfaceVariant,
                               ),
@@ -306,20 +319,40 @@ class _AiTermsPageState extends ConsumerState<AiTermsPage> {
   }
 
   Widget _buildBottomBar(BuildContext context, ColorScheme scheme, AiTerms terms) {
-    if (_alreadyReady) {
+    if (_alreadyReady && !_reregisterMode) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-        child: SizedBox(
-          width: double.infinity,
-          height: 48,
-          child: OutlinedButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            style: OutlinedButton.styleFrom(
-              shape: const StadiumBorder(),
-              side: BorderSide(color: scheme.outlineVariant),
+        child: Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 48,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  style: OutlinedButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    side: BorderSide(color: scheme.outlineVariant),
+                  ),
+                  child: const Text('已阅读，返回'),
+                ),
+              ),
             ),
-            child: const Text('已阅读，返回'),
-          ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SizedBox(
+                height: 48,
+                child: FilledButton.tonal(
+                  // 密钥失效/想换新密钥时，不必先去设置里清除再回来。
+                  onPressed: () => setState(() {
+                    _reregisterMode = true;
+                    _agreed = false;
+                    _submitError = null;
+                  }),
+                  child: const Text('重新注册密钥'),
+                ),
+              ),
+            ),
+          ],
         ),
       );
     }
@@ -378,7 +411,9 @@ class _AiTermsPageState extends ConsumerState<AiTermsPage> {
                         height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text('同意并注册'),
+                    : Text((_keyInvalid || _reregisterMode)
+                        ? '同意并重新注册'
+                        : '同意并注册'),
               ),
             ),
             const SizedBox(height: 6),

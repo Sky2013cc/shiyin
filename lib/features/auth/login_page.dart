@@ -16,9 +16,14 @@ class LoginPage extends ConsumerStatefulWidget {
 
 class _LoginPageState extends ConsumerState<LoginPage> {
   Timer? _timer;
+  Timer? _retryTimer;
   BiliQrCode? _qr;
   String _status = '正在生成二维码...';
   bool _polling = false;
+  bool _loadingQr = false;
+  bool _loadFailed = false;
+  int _generation = 0;
+  int _loadFailures = 0;
 
   @override
   void initState() {
@@ -27,17 +32,42 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
   }
 
-  Future<void> _loadQr() async {
+  Future<void> _loadQr({bool manual = false}) async {
+    if (_loadingQr) return;
+    _loadingQr = true;
+    _retryTimer?.cancel();
+    final generation = _generation;
+    if (manual && mounted) {
+      setState(() {
+        _loadFailed = false;
+        _status = '正在生成二维码...';
+      });
+    }
     try {
       final qr = await ref.read(biliAuthProvider).generateQrCode();
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
         _qr = qr;
+        _loadFailed = false;
+        _loadFailures = 0;
         _status = '请用哔哩哔哩 App 扫码登录';
       });
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _status = '生成二维码失败：$error');
+      if (!mounted || generation != _generation) return;
+      // 生成失败时清空旧二维码：轮询随之停止，不再拿过期 key
+      // 每 2 秒同时打轮询 + 生成两个请求；自动重试走退避。
+      _loadFailures++;
+      final backoffSeconds = _loadFailures >= 4 ? 30 : 5 << (_loadFailures - 1);
+      setState(() {
+        _qr = null;
+        _loadFailed = true;
+        _status = '生成二维码失败：$error\n将在 $backoffSeconds 秒后自动重试';
+      });
+      _retryTimer = Timer(Duration(seconds: backoffSeconds), () {
+        if (mounted && generation == _generation) _loadQr();
+      });
+    } finally {
+      _loadingQr = false;
     }
   }
 
@@ -45,17 +75,36 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final qr = _qr;
     if (qr == null || _polling) return;
     _polling = true;
+    final generation = _generation;
     try {
       final result = await ref.read(biliAuthProvider).pollQrCode(qr.key);
-      if (!mounted) return;
+      // 用户已退出页面（dispose 递增代次）时，迟到的成功结果
+      // 不得保存会话——取消登录就是取消。
+      if (!mounted || generation != _generation) return;
       if (result.code == 0 && result.session != null) {
-        await ref.read(sessionControllerProvider.notifier).save(result.session!);
-        if (!mounted) return;
+        final saved = await ref
+            .read(sessionControllerProvider.notifier)
+            .save(result.session!);
+        if (!mounted || generation != _generation) return;
         _timer?.cancel();
+        _retryTimer?.cancel();
+        if (!saved) {
+          setState(() {
+            _qr = null;
+            _loadFailed = true;
+            _status = '登录成功，但保存登录状态失败，请重新扫码登录';
+          });
+          return;
+        }
         Navigator.of(context).pop();
       } else if (result.code == 86090) {
         setState(() => _status = '已扫码，请在手机上确认登录');
       } else if (result.code == 86138) {
+        // 二维码过期：先清掉旧码再刷新，刷新失败由 _loadQr 退避重试。
+        setState(() {
+          _qr = null;
+          _status = '二维码已过期，正在重新生成...';
+        });
         await _loadQr();
       } else if (result.code == 86101) {
         // 等待扫码
@@ -71,7 +120,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
 
   @override
   void dispose() {
+    _generation++;
     _timer?.cancel();
+    _retryTimer?.cancel();
     super.dispose();
   }
 
@@ -130,6 +181,29 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                   data: qr.url,
                                   size: 220,
                                   backgroundColor: Colors.white,
+                                ),
+                              )
+                            else if (_loadFailed)
+                              SizedBox(
+                                width: 240,
+                                height: 240,
+                                child: Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.qr_code_2_rounded,
+                                          size: 56,
+                                          color: scheme.onSurfaceVariant),
+                                      const SizedBox(height: 14),
+                                      FilledButton.icon(
+                                        onPressed: _loadingQr
+                                            ? null
+                                            : () => _loadQr(manual: true),
+                                        icon: const Icon(Icons.refresh_rounded),
+                                        label: const Text('重新生成二维码'),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               )
                             else

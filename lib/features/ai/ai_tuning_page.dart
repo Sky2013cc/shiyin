@@ -72,11 +72,32 @@ class _AiTuningPageState extends ConsumerState<AiTuningPage>
         .applyEffectFilter(AfFilterBus.current);
   }
 
+  /// 当前展示的调音是否就是正在生效的那套。重新分析得到新结果时，
+  /// 旧调音仍在生效但内容不同，不能再把按钮锁成「取消使用」，
+  /// 否则新结果永远应用不上。
+  bool _isApplied(AiTuning tuning) {
+    final effects = ref.read(effectsControllerProvider);
+    final current = effects.aiTuning;
+    if (!effects.isAi || current == null) return false;
+    if (current.trackId != tuning.trackId) return false;
+    if (current.keyword != tuning.keyword ||
+        current.stereo != tuning.stereo ||
+        current.echo != tuning.echo ||
+        current.gains.length != tuning.gains.length) {
+      return false;
+    }
+    for (var i = 0; i < current.gains.length; i++) {
+      if (current.gains[i] != tuning.gains[i]) return false;
+    }
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final effects = ref.watch(effectsControllerProvider);
-    final applied = effects.isAi && effects.aiTuning?.trackId == widget.track.id;
+    // watch 保证应用/取消后按钮状态刷新；是否已应用在拿到调音结果后
+    // 按内容比对（见 _isApplied），不能只看 trackId。
+    ref.watch(effectsControllerProvider);
     final amber = Theme.of(context).brightness == Brightness.dark
         ? const Color(0xFFFFC978)
         : const Color(0xFFB36A1E);
@@ -136,12 +157,18 @@ class _AiTuningPageState extends ConsumerState<AiTuningPage>
                         return _buildError(context, snapshot.error);
                       }
                       final tuning = snapshot.data!;
+                      final applied = _isApplied(tuning);
+                      final effects = ref.read(effectsControllerProvider);
                       return _buildResult(
                         context,
                         scheme,
                         amber,
                         tuning,
                         applied: applied,
+                        // 同一首歌已有另一套调音在生效（重新分析的新结果）
+                        replacing: !applied &&
+                            effects.isAi &&
+                            effects.aiTuning?.trackId == widget.track.id,
                       );
                     },
                   ),
@@ -263,6 +290,7 @@ class _AiTuningPageState extends ConsumerState<AiTuningPage>
     Color amber,
     AiTuning tuning, {
     required bool applied,
+    bool replacing = false,
   }) {
     return Column(
       children: [
@@ -435,7 +463,7 @@ class _AiTuningPageState extends ConsumerState<AiTuningPage>
                       )
                     : FilledButton(
                         onPressed: () => _apply(tuning),
-                        child: const Text('使用此调音'),
+                        child: Text(replacing ? '使用新调音（替换当前）' : '使用此调音'),
                       ),
               ),
               TextButton(

@@ -14,11 +14,18 @@ Future<bool> ensureAiReady(BuildContext context, WidgetRef ref) async {
   try {
     terms = await ai.fetchTerms();
   } catch (e) {
-    // 已注册过密钥时，条款接口暂时不可达不阻塞使用
-    if (ai.hasKey) return true;
+    // 已注册且密钥未失效时，条款接口暂时不可达不阻塞使用；
+    // 密钥已失效则不能放行，否则每次调用都会 401。
+    if (ai.hasKey && !ai.keyInvalid) return true;
     if (!context.mounted) return false;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(e is AiException ? e.message : '无法连接 AI 服务，请稍后再试')),
+      SnackBar(
+        content: Text(
+          ai.keyInvalid
+              ? '本地密钥已失效，请在网络恢复后重新注册密钥'
+              : (e is AiException ? e.message : '无法连接 AI 服务，请稍后再试'),
+        ),
+      ),
     );
     return false;
   }

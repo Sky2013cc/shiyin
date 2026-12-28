@@ -32,10 +32,12 @@ class AiTuning {
     final gains = <int>[];
     if (rawGains is List) {
       for (final g in rawGains) {
+        // 与调音 prompt 声明的 -6~6 dB 对齐（以 prompt 为准）：
+        // 模型越界返回时按声明范围钳制，避免实际增益超出预期。
         if (g is num) {
-          gains.add(g.round().clamp(-12, 12));
+          gains.add(g.round().clamp(-6, 6));
         } else if (g is String) {
-          gains.add((int.tryParse(g) ?? 0).clamp(-12, 12));
+          gains.add((int.tryParse(g) ?? 0).clamp(-6, 6));
         } else {
           gains.add(0);
         }

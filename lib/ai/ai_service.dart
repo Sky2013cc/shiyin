@@ -5,12 +5,40 @@ import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// AI 错误分类，供 UI 按类型给不同提示（如 Mood DJ 兜底时说明原因），
+/// 而不是把所有失败都吞成同一种文案。
+enum AiErrorKind {
+  /// 配额/点数不足或请求过于频繁（429/402）。
+  quota,
+
+  /// 连不上服务或响应超时。
+  network,
+
+  /// AI 返回内容为空或无法解析。
+  parse,
+
+  /// 本地密钥失效（401）或尚未注册。
+  auth,
+
+  /// 其他服务端错误。
+  unknown,
+}
+
 class AiException implements Exception {
   final String message;
-  const AiException(this.message);
+  final AiErrorKind kind;
+  const AiException(this.message, {this.kind = AiErrorKind.unknown});
 
   @override
   String toString() => message;
+}
+
+/// 按字符（rune）截断，避免 substring 把 emoji 等代理对切成乱码。
+String aiTruncate(String text, int maxChars) {
+  if (maxChars <= 0) return '';
+  final runes = text.runes;
+  if (runes.length <= maxChars) return text;
+  return '${String.fromCharCodes(runes.take(maxChars))}…';
 }
 
 class AiTermsSection {
@@ -148,9 +176,14 @@ class AiService {
   String? _termsVersion;
   String? _acceptedAt;
   AiQuota? _lastQuota;
-  bool _restored = false;
+  Future<void>? _restoreFuture;
+  bool _keyInvalid = false;
 
   bool get hasKey => _key != null && _key!.isNotEmpty;
+
+  /// 本地密钥已被服务端拒绝（401）。失效密钥会被清除，
+  /// UI 据此展示「重新注册」入口，而不是误以为仍已注册。
+  bool get keyInvalid => _keyInvalid;
   AiQuota? get lastQuota => _lastQuota;
   String get key => _key ?? '';
   String? get termsVersion => _termsVersion;
@@ -163,20 +196,47 @@ class AiService {
     return '${k.substring(0, 6)}…${k.substring(k.length - 4)}';
   }
 
+  /// 并发调用共享同一个 Future，避免第二个调用在密钥还没读出来时
+  /// 就误判「未注册」。读取失败不向上抛（启动时是 fire-and-forget），
+  /// 但会清掉缓存，下一次调用可以重试。
   Future<void> restore() async {
-    if (_restored) return;
-    _restored = true;
+    final future = _restoreFuture ??= _doRestore();
+    try {
+      await future;
+    } catch (_) {
+      if (identical(_restoreFuture, future)) _restoreFuture = null;
+    }
+  }
+
+  Future<void> _doRestore() async {
+    Object? firstError;
     try {
       _key = await _storage.read(key: _keyStorageKey);
-    } catch (_) {}
+    } catch (e) {
+      firstError = e;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       _termsVersion = prefs.getString(_versionPrefKey);
       _acceptedAt = prefs.getString(_acceptedAtPrefKey);
-    } catch (_) {}
+    } catch (e) {
+      firstError ??= e;
+    }
+    if (firstError != null) throw firstError;
   }
 
-  bool isReadyFor(String version) => hasKey && _termsVersion == version;
+  bool isReadyFor(String version) =>
+      hasKey && !_keyInvalid && _termsVersion == version;
+
+  /// 401 时清除失效密钥（保留条款版本记录），让重新注册流程能走通。
+  Future<void> _handleKeyInvalid() async {
+    _keyInvalid = true;
+    _key = null;
+    _lastQuota = null;
+    try {
+      await _storage.delete(key: _keyStorageKey);
+    } catch (_) {}
+  }
 
   Future<AiTerms> fetchTerms() async {
     Response<dynamic> resp;
@@ -215,23 +275,51 @@ class AiService {
     if (newKey is! String || newKey.isEmpty) {
       throw const AiException('服务器没有返回有效密钥');
     }
-    _key = newKey;
-    _termsVersion = terms.version;
-    _acceptedAt = DateTime.now().toIso8601String();
+    final acceptedAt = DateTime.now().toIso8601String();
+    final oldKey = _key;
+    final oldVersion = _termsVersion;
+    final oldAcceptedAt = _acceptedAt;
+    // 先落盘再改内存状态；任一步失败都回滚，不假装注册成功，
+    // 避免「当次可用、重启后密钥丢失」的状态不一致。
+    var keyWritten = false;
     try {
       await _storage.write(key: _keyStorageKey, value: newKey);
-    } catch (_) {}
-    try {
+      keyWritten = true;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_versionPrefKey, terms.version);
-      await prefs.setString(_acceptedAtPrefKey, _acceptedAt!);
-    } catch (_) {}
+      final versionOk = await prefs.setString(_versionPrefKey, terms.version);
+      final acceptedOk =
+          await prefs.setString(_acceptedAtPrefKey, acceptedAt);
+      if (!versionOk || !acceptedOk) {
+        throw StateError('写入使用要求版本记录失败');
+      }
+    } catch (_) {
+      if (keyWritten) {
+        // 密钥已写入但版本记录失败：尽量恢复旧密钥，没有旧密钥则删除新密钥。
+        try {
+          if (oldKey != null && oldKey.isNotEmpty) {
+            await _storage.write(key: _keyStorageKey, value: oldKey);
+          } else {
+            await _storage.delete(key: _keyStorageKey);
+          }
+        } catch (_) {}
+      }
+      _key = oldKey;
+      _termsVersion = oldVersion;
+      _acceptedAt = oldAcceptedAt;
+      throw const AiException('注册成功但保存密钥失败，请重试');
+    }
+    _key = newKey;
+    _termsVersion = terms.version;
+    _acceptedAt = acceptedAt;
+    _keyInvalid = false;
   }
 
   Future<void> clearLocalRegistration() async {
     _key = null;
     _termsVersion = null;
     _acceptedAt = null;
+    _keyInvalid = false;
+    _lastQuota = null;
     try {
       await _storage.delete(key: _keyStorageKey);
     } catch (_) {}
@@ -248,7 +336,12 @@ class AiService {
     double temperature = 0.6,
   }) async {
     await restore();
-    if (!hasKey) throw const AiException('尚未注册 AI 服务密钥');
+    if (!hasKey) {
+      throw AiException(
+        _keyInvalid ? '本地密钥已失效，请重新阅读使用要求并注册密钥' : '尚未注册 AI 服务密钥',
+        kind: AiErrorKind.auth,
+      );
+    }
     Response<dynamic> resp;
     try {
       resp = await _dio.post(
@@ -259,8 +352,10 @@ class AiService {
           'stream': false,
           'temperature': temperature,
           'messages': [
-            {'role': 'system', 'content': systemPrompt},
-            {'role': 'user', 'content': userPrompt},
+            // 最后一道防线：无论调用方拼了什么字段，prompt 长度都有上限，
+            // 避免超长歌名/描述把请求撑爆或白耗配额。各调用方另有字段级截断。
+            {'role': 'system', 'content': aiTruncate(systemPrompt, 4000)},
+            {'role': 'user', 'content': aiTruncate(userPrompt, 6000)},
           ],
         },
       );
@@ -268,17 +363,22 @@ class AiService {
       if (e.type == DioExceptionType.connectionTimeout ||
           e.type == DioExceptionType.receiveTimeout ||
           e.type == DioExceptionType.sendTimeout) {
-        throw const AiException('AI 服务响应超时，请稍后再试');
+        throw const AiException('AI 服务响应超时，请稍后再试',
+            kind: AiErrorKind.network);
       }
-      throw const AiException('AI 服务请求失败，请检查网络');
+      throw const AiException('AI 服务请求失败，请检查网络',
+          kind: AiErrorKind.network);
     } catch (_) {
-      throw const AiException('AI 服务请求失败');
+      throw const AiException('AI 服务请求失败', kind: AiErrorKind.network);
     }
     if (resp.statusCode == 401) {
-      throw const AiException('本地密钥已失效，请在设置中重新阅读使用要求并注册');
+      await _handleKeyInvalid();
+      throw const AiException('本地密钥已失效并已清除，请重新阅读使用要求并注册密钥',
+          kind: AiErrorKind.auth);
     }
-    if (resp.statusCode == 429) {
-      throw AiException(_messageOf(resp, '请求过于频繁，请稍后再试'));
+    if (resp.statusCode == 429 || resp.statusCode == 402) {
+      throw AiException(_messageOf(resp, '请求过于频繁，请稍后再试'),
+          kind: AiErrorKind.quota);
     }
     if (resp.statusCode != 200) {
       throw AiException(_messageOf(resp, 'AI 服务返回错误（${resp.statusCode}）'));
@@ -296,7 +396,7 @@ class AiService {
       }
     }
     if (content == null || content.trim().isEmpty) {
-      throw const AiException('AI 没有返回内容，请重试');
+      throw const AiException('AI 没有返回内容，请重试', kind: AiErrorKind.parse);
     }
     _refreshQuotaSilently();
     return content.trim();
@@ -304,7 +404,12 @@ class AiService {
 
   Future<AiQuota> fetchQuota() async {
     await restore();
-    if (!hasKey) throw const AiException('尚未注册 AI 服务密钥');
+    if (!hasKey) {
+      throw AiException(
+        _keyInvalid ? '本地密钥已失效，请重新阅读使用要求并注册密钥' : '尚未注册 AI 服务密钥',
+        kind: AiErrorKind.auth,
+      );
+    }
     Response<dynamic> resp;
     try {
       resp = await _dio.get(
@@ -312,7 +417,12 @@ class AiService {
         options: Options(headers: {'Authorization': 'Bearer $key'}),
       );
     } catch (_) {
-      throw const AiException('无法获取今日 AI 点数');
+      throw const AiException('无法获取今日 AI 点数', kind: AiErrorKind.network);
+    }
+    if (resp.statusCode == 401) {
+      await _handleKeyInvalid();
+      throw const AiException('本地密钥已失效并已清除，请重新阅读使用要求并注册密钥',
+          kind: AiErrorKind.auth);
     }
     if (resp.statusCode != 200) {
       throw AiException(_messageOf(resp, '获取今日 AI 点数失败（${resp.statusCode}）'));

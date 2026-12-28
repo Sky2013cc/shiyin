@@ -312,9 +312,10 @@ class _PlaylistHeader extends StatelessWidget {
           if (!playlist.aiUsed) ...[
             const SizedBox(height: 8),
             Text(
-              'AI 暂未响应，已按搜索结果为你生成这组歌。',
+              playlist.fallbackNotice ??
+                  'AI 暂未响应，已按搜索结果为你生成这组歌。',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
+                    color: scheme.error,
                   ),
             ),
           ],

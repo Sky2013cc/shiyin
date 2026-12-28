@@ -9,12 +9,16 @@ class MoodPlaylist {
   final List<Track> tracks;
   final bool aiUsed;
 
+  /// 未使用 AI 编排（兜底）时给用户看的原因；AI 正常编排时为 null。
+  final String? fallbackNotice;
+
   const MoodPlaylist({
     required this.mood,
     required this.title,
     required this.description,
     required this.tracks,
     required this.aiUsed,
+    this.fallbackNotice,
   });
 }
 
@@ -67,21 +71,23 @@ picks 只能使用候选列表中出现的编号，不要编造列表之外的�
       throw const AiException('没有找到合适的歌曲，请稍后再试');
     }
 
-    final fallback = MoodPlaylist(
-      mood: mood,
-      title: '$mood时刻',
-      description: '按「$mood」为你挑了一组来自 B 站的歌。',
-      tracks: candidates.take(12).toList(),
-      aiUsed: false,
-    );
+    MoodPlaylist fallbackWith(String notice) => MoodPlaylist(
+          mood: mood,
+          title: '$mood时刻',
+          description: '按「$mood」为你挑了一组来自 B 站的歌。',
+          tracks: candidates.take(12).toList(),
+          aiUsed: false,
+          fallbackNotice: notice,
+        );
 
     final lines = <String>[];
     for (var i = 0; i < candidates.length; i++) {
       final t = candidates[i];
       lines.add('$i. ${_short(t.title)} — ${_short(t.artist)}');
     }
-    final trimmedNote = note.trim();
-    final userPrompt = '我的心情：$mood'
+    // 心情/补充是用户输入，进 prompt 前截断，防超长请求。
+    final trimmedNote = aiTruncate(note.trim(), 200);
+    final userPrompt = '我的心情：${aiTruncate(mood.trim(), 20)}'
         '${trimmedNote.isEmpty ? '' : '\n补充：$trimmedNote'}'
         '\n\n候选歌曲（编号. 歌名 — 歌手）：\n${lines.join('\n')}'
         '\n\n请输出歌单 JSON。';
@@ -112,18 +118,34 @@ picks 只能使用候选列表中出现的编号，不要编造列表之外的�
           if (tracks.length >= 15) break;
         }
       }
-      if (tracks.length < 3) return fallback;
+      if (tracks.length < 3) {
+        return fallbackWith('AI 挑选的有效歌曲太少，已按搜索结果为你生成这组歌（未使用 AI 编排）。');
+      }
       return MoodPlaylist(
         mood: mood,
         title: title.isEmpty ? '$mood时刻' : title,
-        description: description.isEmpty ? fallback.description : description,
+        description: description.isEmpty
+            ? '按「$mood」为你挑了一组来自 B 站的歌。'
+            : description,
         tracks: tracks,
         aiUsed: true,
       );
+    } on AiException catch (e) {
+      // 按错误类型说明兜底原因，不装作 AI 编排成功。
+      final reason = switch (e.kind) {
+        AiErrorKind.quota => 'AI 点数不足或请求过于频繁',
+        AiErrorKind.network => '连不上 AI 服务（网络问题）',
+        AiErrorKind.parse => 'AI 返回的内容无法解析',
+        AiErrorKind.auth => 'AI 密钥已失效，请重新注册',
+        AiErrorKind.unknown => e.message,
+      };
+      return fallbackWith('$reason，已按搜索结果为你生成这组歌（未使用 AI 编排）。');
+    } on FormatException {
+      return fallbackWith('AI 返回的内容无法解析，已按搜索结果为你生成这组歌（未使用 AI 编排）。');
     } catch (_) {
-      return fallback;
+      return fallbackWith('AI 暂未响应，已按搜索结果为你生成这组歌（未使用 AI 编排）。');
     }
   }
 
-  static String _short(String s) => s.length > 36 ? '${s.substring(0, 36)}…' : s;
+  static String _short(String s) => aiTruncate(s, 36);
 }
