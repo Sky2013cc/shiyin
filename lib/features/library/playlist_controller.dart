@@ -156,6 +156,34 @@ class PlaylistController extends StateNotifier<List<LocalPlaylist>> {
     return true;
   }
 
+  /// 批量添加曲目（按 track.id 去重，含批次内部重复），只 persist 一次。
+  /// 返回 (新增数, 跳过数)；歌单不存在时全部计入跳过。
+  /// 导入几百首时逐首 addTrack 会把全部歌单 JSON 反复编码落盘，
+  /// 批量接口把写放大降到每批一次。
+  Future<({int added, int skipped})> addTracks(
+    String playlistId,
+    List<Track> tracks,
+  ) async {
+    await restore();
+    final idx = state.indexWhere((p) => p.id == playlistId);
+    if (idx < 0) return (added: 0, skipped: tracks.length);
+    final playlist = state[idx];
+    final seen = playlist.tracks.map((t) => t.id).toSet();
+    final fresh = <Track>[];
+    for (final track in tracks) {
+      if (seen.add(track.id)) fresh.add(track);
+    }
+    if (fresh.isEmpty) return (added: 0, skipped: tracks.length);
+    final next = [...state];
+    next[idx] = playlist.copyWith(
+      tracks: [...playlist.tracks, ...fresh],
+      updatedAt: DateTime.now(),
+    );
+    state = next;
+    await _persist();
+    return (added: fresh.length, skipped: tracks.length - fresh.length);
+  }
+
   Future<bool> removeTrack(String playlistId, String trackId) async {
     await restore();
     final idx = state.indexWhere((p) => p.id == playlistId);

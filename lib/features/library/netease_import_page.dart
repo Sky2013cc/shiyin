@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../core/models/track.dart';
 import '../../state/providers.dart';
 import '../../ui/ambient_background.dart';
 import '../../ui/glass.dart';
@@ -50,36 +51,43 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
   String _status = '请点击下方按钮生成登录二维码';
   String? _qrData;
   String _cookie = '';
-  int _uid = 0;
   bool _polling = false;
+  bool _pollInFlight = false;
+  bool _afterLoginStarted = false;
+  int _loginGeneration = 0;
   Timer? _pollTimer;
-  Timer? _expireTimer;
   List<_NeteasePlaylist> _playlists = [];
   int? _selectedPlaylist;
   final TextEditingController _countCtrl = TextEditingController(text: '100');
   String? _targetPlaylistId;
-  String _targetNewName = '';
   bool _importing = false;
   bool _cancelRequested = false;
   int _done = 0;
   int _total = 0;
   int _failed = 0;
+  int _skipped = 0;
+  int _processed = 0;
   String _progressText = '';
 
   @override
   void dispose() {
+    _loginGeneration++;
+    _polling = false;
     _pollTimer?.cancel();
-    _expireTimer?.cancel();
     _countCtrl.dispose();
+    _api.close();
     super.dispose();
   }
 
   // ── 登录流程 ──
 
   Future<void> _startLogin() async {
+    final generation = ++_loginGeneration;
     _pollTimer?.cancel();
-    _expireTimer?.cancel();
+    _pollInFlight = false;
+    _afterLoginStarted = false;
     setState(() {
+      _polling = true;
       _status = '正在获取二维码…';
       _qrData = null;
       _playlists = [];
@@ -91,31 +99,45 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
         options: Options(contentType: Headers.formUrlEncodedContentType),
         data: {'type': 1},
       );
+      if (!mounted || generation != _loginGeneration) return;
       final data = resp.data;
       final key = data is Map ? data['unikey'] as String? : null;
       if (key == null || key.isEmpty) {
-        setState(() => _status = '获取二维码失败（${resp.statusCode}）');
+        setState(() {
+          _polling = false;
+          _status = '获取二维码失败（${resp.statusCode}）';
+        });
         return;
       }
       setState(() {
         _qrData = 'https://music.163.com/login?codekey=$key';
         _status = '请用网易云音乐 App 扫码登录';
       });
-      _startPolling(key);
+      _startPolling(key, generation);
     } catch (e) {
-      setState(() => _status = '网络错误：$e');
+      if (!mounted || generation != _loginGeneration) return;
+      setState(() {
+        _polling = false;
+        _status = '网络错误：$e';
+      });
     }
   }
 
-  void _startPolling(String key) {
+  void _startPolling(String key, int generation) {
+    _pollTimer?.cancel();
     _polling = true;
     _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (!mounted || !_polling) return;
+      // 上一轮请求还没回来时跳过本轮，避免慢请求与后续轮询重叠、
+      // 多个 803 重复触发 _afterLogin。
+      if (!mounted || !_polling || _pollInFlight) return;
+      if (generation != _loginGeneration) return;
+      _pollInFlight = true;
       try {
         final resp = await _api.get(
           '/api/login/qrcode/client/login',
           queryParameters: {'type': 1, 'key': key},
         );
+        if (!mounted || generation != _loginGeneration || !_polling) return;
         final data = resp.data;
         if (data is! Map) return;
         final code = (data['code'] as num?)?.toInt() ?? 0;
@@ -124,13 +146,21 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
           if (mounted) setState(() => _status = '二维码已过期，请重新生成');
         } else if (code == 801) {
           if (mounted) setState(() => _status = '等待扫码…');
-        } else if (code == 802 || code == 803) {
+        } else if (code == 802) {
+          // 802 = 已扫码、待用户在手机上确认，还没有登录成功，继续轮询。
+          if (mounted) setState(() => _status = '已扫码，请在手机上确认登录…');
+        } else if (code == 803) {
+          if (_afterLoginStarted) return;
+          _afterLoginStarted = true;
           _stopPoll();
           _cookie = _extractCookie(resp.headers);
           if (mounted) setState(() => _status = '登录成功，正在读取歌单…');
-          await _afterLogin();
+          await _afterLogin(generation);
         }
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        if (generation == _loginGeneration) _pollInFlight = false;
+      }
     });
   }
 
@@ -152,7 +182,8 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
     return parts.isEmpty ? '' : parts.join('; ');
   }
 
-  Future<void> _afterLogin() async {
+  Future<void> _afterLogin(int generation) async {
+    bool isCurrent() => mounted && generation == _loginGeneration;
     try {
       final acc = await _api.get(
         '/api/nuser/account/get',
@@ -160,24 +191,27 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
           if (_cookie.isNotEmpty) 'Cookie': 'os=pc; $_cookie',
         }),
       );
+      if (!isCurrent()) return;
+      var uid = 0;
       final a = acc.data;
       if (a is Map) {
         final account = a['account'];
         if (account is Map) {
-          _uid = (account['id'] as num?)?.toInt() ?? 0;
+          uid = (account['id'] as num?)?.toInt() ?? 0;
         }
       }
-      if (_uid == 0) {
+      if (uid == 0) {
         if (mounted) setState(() => _status = '登录成功但读取账号失败，请重试');
         return;
       }
       final pl = await _api.get(
         '/api/user/playlist',
-        queryParameters: {'uid': _uid, 'limit': 1000, 'offset': 0},
+        queryParameters: {'uid': uid, 'limit': 1000, 'offset': 0},
         options: Options(headers: {
           if (_cookie.isNotEmpty) 'Cookie': 'os=pc; $_cookie',
         }),
       );
+      if (!isCurrent()) return;
       final data = pl.data;
       final list = <_NeteasePlaylist>[];
       if (data is Map && data['playlist'] is List) {
@@ -192,16 +226,15 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
           ));
         }
       }
-      if (mounted) {
+      if (isCurrent()) {
         setState(() {
           _playlists = list;
-          _uid = _uid;
-          _status = list.isEmpty ? '没有读取到歌单' : '已读取 ${list.length} 个歌单，请选择要导入的歌单';
+              _status = list.isEmpty ? '没有读取到歌单' : '已读取 ${list.length} 个歌单，请选择要导入的歌单';
           if (list.isNotEmpty) _selectedPlaylist = list.first.id;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _status = '读取歌单失败：$e');
+      if (isCurrent()) setState(() => _status = '读取歌单失败：$e');
     }
   }
 
@@ -217,7 +250,10 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
       );
       final data = resp.data;
       if (data is Map && data['songs'] is List) {
-        return _parseSongs(data['songs'] as List);
+        final songs = _parseSongs(data['songs'] as List);
+        // 空列表不直接返回：可能是接口限制/歌单类型问题，
+        // 继续走下面的详情接口兜底。
+        if (songs.isNotEmpty) return songs;
       }
     } catch (_) {}
     // 兜底：歌单详情
@@ -240,12 +276,20 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
       if (item is! Map) continue;
       final name = (item['name'] as String? ?? '').trim();
       if (name.isEmpty) continue;
-      var artist = '';
-      final artists = item['artists'];
-      if (artists is List && artists.isNotEmpty && artists.first is Map) {
-        artist = ((artists.first as Map)['name'] as String? ?? '').trim();
+      // playlist/track/all 与 v6/playlist/detail 的歌手字段是 ar，
+      // 旧接口是 artists，两个都兼容；多位歌手全部拼上，
+      // 搜索关键词更准（只取第一位会丢合作歌手信息）。
+      final rawArtists = item['ar'] is List ? item['ar'] : item['artists'];
+      final names = <String>[];
+      if (rawArtists is List) {
+        for (final a in rawArtists) {
+          if (a is Map) {
+            final n = (a['name'] as String? ?? '').trim();
+            if (n.isNotEmpty) names.add(n);
+          }
+        }
       }
-      out.add(_SongRef(name, artist));
+      out.add(_SongRef(name, names.join(' / ')));
     }
     return out;
   }
@@ -260,11 +304,17 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
       _cancelRequested = false;
       _done = 0;
       _failed = 0;
+      _skipped = 0;
+      _processed = 0;
       _total = 0;
       _progressText = '正在读取歌单曲目…';
     });
+    // await 前先把 notifier/source 存到局部变量，页面销毁后不再用 ref。
+    final plCtrl = ref.read(playlistControllerProvider.notifier);
+    final source = ref.read(primarySourceProvider);
     try {
       final songs = await _fetchSongs(playlistId, limit);
+      if (!mounted) return;
       if (songs.isEmpty) {
         setState(() {
           _status = '这个歌单没有读取到歌曲（可能需要在网易云里设为公开）';
@@ -273,22 +323,31 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
         return;
       }
       final take = songs.take(limit).toList();
-      final plCtrl = ref.read(playlistControllerProvider.notifier);
       String targetId = _targetPlaylistId ?? '';
       final existing =
           ref.read(playlistControllerProvider).where((p) => p.id == targetId);
       if (existing.isEmpty) {
-        final name = _targetNewName.trim().isNotEmpty
-            ? _targetNewName.trim()
-            : '网易云·${plMeta?.name ?? '导入歌单'}';
-        final created = await plCtrl.create(name);
+        final created = await plCtrl.create('网易云·${plMeta?.name ?? '导入歌单'}');
+        if (!mounted) return;
         targetId = created.id;
       }
-      final source = ref.read(primarySourceProvider);
       setState(() {
         _total = take.length;
         _progressText = '开始导入 0 / ${take.length}';
       });
+      // 搜到的曲目先攒批再落盘：逐首 addTrack 会把全部歌单 JSON
+      // 反复编码写入 SharedPreferences，导入几百首是 O(n²) 写放大。
+      // 每 20 首刷一批，取消/离开页面时也把已搜到的刷进去不丢。
+      final pending = <Track>[];
+      Future<void> flushPending() async {
+        if (pending.isEmpty) return;
+        final batch = [...pending];
+        pending.clear();
+        final result = await plCtrl.addTracks(targetId, batch);
+        _done += result.added;
+        _skipped += result.skipped;
+      }
+
       for (var i = 0; i < take.length; i++) {
         if (_cancelRequested) break;
         final song = take[i];
@@ -298,27 +357,33 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
               : '${song.name} ${song.artist}';
           final results = await source.search(query);
           if (results.isNotEmpty) {
-            await plCtrl.addTrack(targetId, results.first);
-            _done++;
+            pending.add(results.first);
+            if (pending.length >= 20) await flushPending();
           } else {
             _failed++;
           }
         } catch (_) {
           _failed++;
         }
+        _processed = i + 1;
         if (mounted) {
           setState(() {
-            _progressText = '正在导入 ${i + 1} / ${take.length} · 成功 $_done · 失败 $_failed';
+            _progressText =
+                '正在导入 $_processed / ${take.length} · 新增 $_done · 跳过 $_skipped · 失败 $_failed';
           });
         }
         await Future<void>.delayed(const Duration(milliseconds: 320));
-        if (!mounted) return;
+        if (!mounted) {
+          await flushPending();
+          return;
+        }
       }
+      await flushPending();
       if (mounted) {
         setState(() {
           _status = _cancelRequested
-              ? '已取消，已导入 $_done 首'
-              : '导入完成：成功 $_done 首，失败 $_failed 首';
+              ? '已取消：新增 $_done 首，跳过 $_skipped 首，失败 $_failed 首'
+              : '导入完成：新增 $_done 首，跳过 $_skipped 首，失败 $_failed 首';
           _progressText = '';
           _importing = false;
         });
@@ -418,6 +483,9 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
                               const Text('选择歌单', style: TextStyle(fontWeight: FontWeight.w800)),
                               const SizedBox(height: 8),
                               DropdownButtonFormField<int>(
+                                // initialValue 不随外部状态更新：key 变化时
+                                // 重建表单域，显示与实际选中歌单保持一致。
+                                key: ValueKey('netease-source-$_selectedPlaylist'),
                                 initialValue: _selectedPlaylist,
                                 isExpanded: true,
                                 decoration: const InputDecoration(
@@ -466,6 +534,10 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
                               const Text('导入到本地歌单', style: TextStyle(fontWeight: FontWeight.w700)),
                               const SizedBox(height: 8),
                               DropdownButtonFormField<String>(
+                                // 切换源歌单会把 _targetPlaylistId 置 null，
+                                // key 随之变化重建，显示回到「新建歌单」。
+                                key: ValueKey(
+                                    'netease-target-$_selectedPlaylist-${_targetPlaylistId ?? ''}'),
                                 initialValue: _targetPlaylistId ?? '',
                                 isExpanded: true,
                                 decoration: const InputDecoration(
@@ -491,7 +563,7 @@ class _NeteaseImportPageState extends ConsumerState<NeteaseImportPage> {
                               const SizedBox(height: 16),
                               if (_importing) ...[
                                 LinearProgressIndicator(
-                                  value: _total > 0 ? _done / _total : null,
+                                  value: _total > 0 ? _processed / _total : null,
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 const SizedBox(height: 8),

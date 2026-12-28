@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/models/track.dart';
@@ -174,7 +176,7 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                               onLongPress: () => showTrackActions(context, ref, track),
                               child: Row(
                                 children: [
-                                  _cover(context, track),
+                                  _cover(context, task),
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
@@ -204,7 +206,8 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     );
   }
 
-  Widget _cover(BuildContext context, Track track) {
+  Widget _cover(BuildContext context, DownloadTask task) {
+    final track = task.track;
     final scheme = Theme.of(context).colorScheme;
     final fallback = Container(
       width: 52,
@@ -212,18 +215,37 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
       color: scheme.primaryContainer,
       child: Icon(Icons.music_note, color: scheme.onPrimaryContainer),
     );
-    if (track.coverUrl == null) {
-      return ClipRRect(borderRadius: BorderRadius.circular(16), child: fallback);
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: Image.network(
+    Widget networkOrFallback() {
+      if (track.coverUrl == null) return fallback;
+      return Image.network(
         track.coverUrl!,
         width: 52,
         height: 52,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => fallback,
-      ),
+      );
+    }
+
+    // 优先本地封面（离线可用）：extra 里的 meta 路径，重启后 extra
+    // 可能丢失，再退到音频同名 .jpg。本地文件不存在时 errorBuilder
+    // 自动落到网络图，不需要在 build 里做同步文件检查。
+    final localCover = track.extra['localCover'];
+    final filePath = task.filePath;
+    final siblingCover =
+        filePath?.replaceFirst(RegExp(r'\.[^./\\]+$'), '.jpg');
+    final localPath =
+        (localCover != null && localCover.isNotEmpty) ? localCover : siblingCover;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: localPath == null
+          ? networkOrFallback()
+          : Image.file(
+              File(localPath),
+              width: 52,
+              height: 52,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => networkOrFallback(),
+            ),
     );
   }
 
@@ -292,9 +314,13 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
       children: [
         if (canToggle)
           IconButton(
-            tooltip: task.status == DownloadStatus.downloading ? '暂停' : '继续',
+            tooltip: (task.status == DownloadStatus.downloading ||
+                    task.status == DownloadStatus.queued)
+                ? '暂停'
+                : '继续',
             icon: Icon(
-              task.status == DownloadStatus.downloading
+              (task.status == DownloadStatus.downloading ||
+                      task.status == DownloadStatus.queued)
                   ? Icons.pause_circle_outline_rounded
                   : Icons.play_circle_outline_rounded,
             ),
