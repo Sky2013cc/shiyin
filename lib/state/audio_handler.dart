@@ -67,12 +67,32 @@ class ShiyinAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     queue.add(items);
   }
 
+  /// 清除通知栏/锁屏的当前曲目信息（清空队列时调用），
+  /// 避免残留旧歌和点了没反应的播放按钮。
+  void clearNowPlaying() {
+    mediaItem.add(null);
+    queue.add(const []);
+    playbackState.add(PlaybackState(
+      controls: const [],
+      systemActions: const {},
+      androidCompactActionIndices: const [],
+      processingState: AudioProcessingState.idle,
+      playing: false,
+      updatePosition: Duration.zero,
+      bufferedPosition: Duration.zero,
+      speed: 1.0,
+      queueIndex: null,
+    ));
+  }
+
   void updateNowPlaying({
     required Track track,
     required bool playing,
     required bool loading,
     required Duration position,
     required Duration duration,
+    required Duration buffered,
+    required double speed,
     required int index,
     required int total,
   }) {
@@ -123,8 +143,9 @@ class ShiyinAudioHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           : AudioProcessingState.ready,
       playing: playing,
       updatePosition: position,
-      bufferedPosition: duration,
-      speed: 1.0,
+      // 真实缓冲位置与播放速度：锁屏进度外推和缓冲条才准确。
+      bufferedPosition: buffered,
+      speed: speed,
       queueIndex: index,
     ));
   }

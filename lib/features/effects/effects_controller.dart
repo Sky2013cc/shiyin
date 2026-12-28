@@ -157,9 +157,17 @@ String buildAfFilter({
   double stereo = 1.0,
   bool echo = false,
 }) {
+  // Preamp 防削波：有正增益时整体下移最大增益量，等效于在 EQ 前加
+  // 负 preamp，避免多频段正增益叠加后削波。不能用 lavfi 的 volume
+  // 滤波器做 preamp（见下方注释，Android libmpv 没编译它，写上会让
+  // 整条滤镜链初始化失败），所以把补偿折进各频段增益，相对曲线不变。
+  var maxGain = 0;
+  for (var i = 0; i < kEqBands.length && i < gains.length; i++) {
+    if (gains[i] > maxGain) maxGain = gains[i];
+  }
   final parts = <String>[];
   for (var i = 0; i < kEqBands.length && i < gains.length; i++) {
-    final g = gains[i];
+    final g = gains[i] - maxGain;
     if (g == 0) continue;
     parts.add('equalizer=f=${kEqBands[i]}:t=q:w=1.4:g=$g');
   }

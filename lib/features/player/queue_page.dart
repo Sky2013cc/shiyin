@@ -43,7 +43,10 @@ class QueuePage extends ConsumerWidget {
                           children: [
                             Text('播放列表',
                                 style: Theme.of(context).textTheme.titleLarge),
-                            Text('${queue.length} 首 · 正在播放第 ${state.index + 1} 首',
+                            Text(
+                                queue.isEmpty
+                                    ? '0 首'
+                                    : '${queue.length} 首 · 正在播放第 ${state.index + 1} 首',
                                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                       color: scheme.onSurfaceVariant,
                                     )),

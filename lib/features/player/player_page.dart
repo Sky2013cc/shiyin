@@ -23,10 +23,15 @@ class PlayerPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(playerControllerProvider);
+    // 按字段 select 切片：position 高频更新只重建 _SeekBar（它自己
+    // watch position/duration），封面/标题/控件/歌词面板不再随进度
+    // 每 tick 整页重建。currentTrack 是队列里的同一对象实例，
+    // position 变化时 copyWith 保留原 queue，select 比较稳定不误报。
+    final track = ref.watch(
+      playerControllerProvider.select((state) => state.currentTrack),
+    );
     final controller = ref.read(playerControllerProvider.notifier);
     final effects = ref.watch(effectsControllerProvider);
-    final track = state.currentTrack;
     final scheme = Theme.of(context).colorScheme;
     if (track == null) {
       return Scaffold(
@@ -52,13 +57,36 @@ class PlayerPage extends ConsumerWidget {
       );
     }
     final qualityPref = ref.watch(settingsControllerProvider);
-    final qualityLabel = state.qualityLabel.isNotEmpty
-        ? state.qualityLabel
-        : _prefLabel(qualityPref);
-    final maxMs = state.duration.inMilliseconds > 0
-        ? state.duration.inMilliseconds
-        : (track.duration?.inMilliseconds ?? 1);
-    final posMs = state.position.inMilliseconds.clamp(0, maxMs).toDouble();
+    final qualityLabelRaw = ref.watch(
+      playerControllerProvider.select((state) => state.qualityLabel),
+    );
+    final qualityLabel =
+        qualityLabelRaw.isNotEmpty ? qualityLabelRaw : _prefLabel(qualityPref);
+    final speed = ref.watch(
+      playerControllerProvider.select((state) => state.speed),
+    );
+    // 睡眠剩余分钟：selector 每次状态变化都算，但只在分钟数变化时
+    // 才重建，标签不会因不再随 position 重建而过期。
+    final sleepMins = ref.watch(
+      playerControllerProvider.select((state) => state.sleepAt == null
+          ? null
+          : state.sleepAt!.difference(DateTime.now()).inMinutes),
+    );
+    final error = ref.watch(
+      playerControllerProvider.select((state) => state.error),
+    );
+    final playing = ref.watch(
+      playerControllerProvider.select((state) => state.playing),
+    );
+    final loading = ref.watch(
+      playerControllerProvider.select((state) => state.loading),
+    );
+    final shuffle = ref.watch(
+      playerControllerProvider.select((state) => state.shuffle),
+    );
+    final repeatMode = ref.watch(
+      playerControllerProvider.select((state) => state.repeatMode),
+    );
 
     final header = Row(
       children: [
@@ -189,17 +217,15 @@ class PlayerPage extends ConsumerWidget {
           children: [
             _MiniChip(
               icon: Icons.speed_rounded,
-              label: (state.speed == state.speed.roundToDouble()
-                      ? state.speed.toInt().toString()
-                      : state.speed.toString()) +
+              label: (speed == speed.roundToDouble()
+                      ? speed.toInt().toString()
+                      : speed.toString()) +
                   'x',
               onTap: controller.cycleSpeed,
             ),
             _MiniChip(
               icon: Icons.bedtime_outlined,
-              label: state.sleepAt == null
-                  ? '睡眠定时'
-                  : _sleepLabel(state.sleepAt!),
+              label: sleepMins == null ? '睡眠定时' : _sleepLabel(sleepMins),
               onTap: () => _showSleepSheet(context, controller),
             ),
             const SizedBox(width: 8),
@@ -213,10 +239,10 @@ class PlayerPage extends ConsumerWidget {
           ],
           ),
         ),
-        if (state.error != null)
+        if (error != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
-            child: Text(state.error!,
+            child: Text(error,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(color: scheme.error, fontSize: 12)),
@@ -231,30 +257,13 @@ class PlayerPage extends ConsumerWidget {
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: _Waveform(playing: state.playing),
+            child: _Waveform(playing: playing),
           ),
-          Slider(
-            value: posMs.toDouble(),
-            max: maxMs.toDouble(),
-            onChanged: (value) {
+          _SeekBar(
+            fallbackMaxMs: (track.duration?.inMilliseconds ?? 1).toDouble(),
+            onSeek: (value) {
               controller.seek(Duration(milliseconds: value.round()));
             },
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(_fmt(state.position),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        )),
-                Text(_fmt(Duration(milliseconds: maxMs)),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        )),
-              ],
-            ),
           ),
           const SizedBox(height: 2),
           Row(
@@ -263,7 +272,7 @@ class PlayerPage extends ConsumerWidget {
               IconButton(
                 icon: Icon(
                   Icons.shuffle_rounded,
-                  color: state.shuffle ? scheme.primary : scheme.onSurfaceVariant,
+                  color: shuffle ? scheme.primary : scheme.onSurfaceVariant,
                 ),
                 onPressed: controller.toggleShuffle,
               ),
@@ -290,13 +299,13 @@ class PlayerPage extends ConsumerWidget {
                   iconSize: 36,
                   color: scheme.onPrimary,
                   icon: Icon(
-                    state.loading
+                    loading
                         ? Icons.hourglass_top_rounded
-                        : (state.playing
+                        : (playing
                             ? Icons.pause_rounded
                             : Icons.play_arrow_rounded),
                   ),
-                  onPressed: state.loading
+                  onPressed: loading
                       ? null
                       : () {
                           HapticFeedback.mediumImpact();
@@ -314,10 +323,10 @@ class PlayerPage extends ConsumerWidget {
               ),
               IconButton(
                 icon: Icon(
-                  state.repeatMode == LoopMode.one
+                  repeatMode == LoopMode.one
                       ? Icons.repeat_one_rounded
                       : Icons.repeat_rounded,
-                  color: state.repeatMode == LoopMode.none
+                  color: repeatMode == LoopMode.none
                       ? scheme.onSurfaceVariant
                       : scheme.primary,
                 ),
@@ -397,10 +406,9 @@ class PlayerPage extends ConsumerWidget {
     );
   }
 
-  static String _sleepLabel(DateTime at) {
-    final mins = at.difference(DateTime.now()).inMinutes;
+  static String _sleepLabel(int mins) {
     if (mins <= 0) return '定时中';
-    return '定时 ' + mins.toString() + ' 分钟';
+    return '定时 $mins 分钟';
   }
 
   Future<void> _openAiTuning(BuildContext context, WidgetRef ref, Track track) async {
@@ -446,7 +454,7 @@ class PlayerPage extends ConsumerWidget {
                               color: scheme.primaryContainer,
                               borderRadius: BorderRadius.circular(20),
                             ),
-                            child: Text(mins.toString() + ' 分钟',
+                            child: Text('$mins 分钟',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
                                   color: scheme.onPrimaryContainer,
@@ -553,10 +561,78 @@ class PlayerPage extends ConsumerWidget {
     );
   }
 
-  String _fmt(Duration d) {
+}
+
+/// 进度条：自己 select watch position/duration，进度高频更新只重建
+/// 这一个小组件，不连带整页。拖动期间只在本地显示目标位置，松手
+/// 才 seek 一次，避免拖动过程向播放器连发 seek 导致反复缓冲。
+class _SeekBar extends ConsumerStatefulWidget {
+  const _SeekBar({
+    required this.fallbackMaxMs,
+    required this.onSeek,
+  });
+
+  /// 播放器 duration 未知时用曲目元数据时长兜底。
+  final double fallbackMaxMs;
+  final ValueChanged<double> onSeek;
+
+  @override
+  ConsumerState<_SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends ConsumerState<_SeekBar> {
+  double? _dragMs;
+
+  static String _fmtMs(double ms) {
+    final d = Duration(milliseconds: ms.round());
     final m = d.inMinutes;
     final s = (d.inSeconds % 60).toString().padLeft(2, '0');
     return '$m:$s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final position = ref.watch(
+      playerControllerProvider.select((state) => state.position),
+    );
+    final duration = ref.watch(
+      playerControllerProvider.select((state) => state.duration),
+    );
+    final rawMaxMs = duration.inMilliseconds > 0
+        ? duration.inMilliseconds.toDouble()
+        : widget.fallbackMaxMs;
+    final maxMs = rawMaxMs <= 0 ? 1.0 : rawMaxMs;
+    final positionMs =
+        position.inMilliseconds.clamp(0, maxMs.round()).toDouble();
+    final value = (_dragMs ?? positionMs).clamp(0.0, maxMs);
+    final labelStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+        );
+    return Column(
+      children: [
+        Slider(
+          value: value,
+          max: maxMs,
+          onChangeStart: (v) => setState(() => _dragMs = v),
+          onChanged: (v) => setState(() => _dragMs = v),
+          onChangeEnd: (v) {
+            setState(() => _dragMs = null);
+            widget.onSeek(v.clamp(0.0, maxMs));
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(_fmtMs(value), style: labelStyle),
+              Text(_fmtMs(maxMs), style: labelStyle),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -737,7 +813,9 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
       playerControllerProvider.select((state) => state.playing),
     );
     final scheme = Theme.of(context).colorScheme;
-    final adjusted = position - Duration(milliseconds: _offsetMs);
+    // 「歌词提前」把 _offsetMs 加正：adjusted 需随之变大，歌词行才更早
+    // 成为当前行。此前用减号，提前/延后方向正好反了。
+    final adjusted = position + Duration(milliseconds: _offsetMs);
     return Glass(
       borderRadius: 28,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -751,9 +829,7 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
                 child: Text(
                   lyric == null || lyric.isEmpty
                       ? '歌词'
-                      : lyric.source + (_offsetMs != 0
-                          ? ' · 偏移 ' + (_offsetMs / 1000).toStringAsFixed(1) + 's'
-                          : ''),
+                      : '${lyric.source}${_offsetMs != 0 ? ' · 偏移 ${(_offsetMs / 1000).toStringAsFixed(1)}s' : ''}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -772,6 +848,24 @@ class _LyricsViewState extends ConsumerState<LyricsView> {
           Widget body;
           if (snapshot.connectionState == ConnectionState.waiting) {
             body = const Center(child: CircularProgressIndicator());
+          } else if (snapshot.hasError) {
+            // 区分“加载失败”和“没有歌词”：网络错误要给重试入口，
+            // 不能伪装成没有歌词误导用户。
+            body = Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('歌词加载失败，请检查网络后重试',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: scheme.onSurfaceVariant)),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: _load,
+                    child: const Text('重试'),
+                  ),
+                ],
+              ),
+            );
           } else if (lyric == null || lyric.isEmpty) {
             body = Center(
               child: Text('没有找到歌词，点右上角可手动搜索',
@@ -977,6 +1071,10 @@ class _MediaPanel extends ConsumerStatefulWidget {
 
 class _MediaPanelState extends ConsumerState<_MediaPanel> {
   int _tab = 0;
+  // 评论懒加载：IndexedStack 会预构建全部子项，没点开过评论 tab 前
+  // 用占位代替 _CommentsView，进播放页不发评论请求；首次点开后
+  // 常驻 stack，切 tab 不重载。
+  bool _commentsVisited = false;
 
   @override
   Widget build(BuildContext context) {
@@ -984,7 +1082,10 @@ class _MediaPanelState extends ConsumerState<_MediaPanel> {
     Widget chip(String label, int index) {
       final selected = _tab == index;
       return GestureDetector(
-        onTap: () => setState(() => _tab = index),
+        onTap: () => setState(() {
+          _tab = index;
+          if (index == 1) _commentsVisited = true;
+        }),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1029,7 +1130,10 @@ class _MediaPanelState extends ConsumerState<_MediaPanel> {
             index: _tab,
             children: [
               LyricsView(track: widget.track),
-              _CommentsView(track: widget.track),
+              if (_commentsVisited)
+                _CommentsView(track: widget.track, active: _tab == 1)
+              else
+                const SizedBox.shrink(),
             ],
           ),
         ),
@@ -1038,10 +1142,12 @@ class _MediaPanelState extends ConsumerState<_MediaPanel> {
   }
 }
 
-/// 评论分栏：读取 B 站视频评论。
+/// 评论分栏：读取 B 站视频评论。只在分栏可见（active）时请求：
+/// 切歌时若评论 tab 没打开，不提前拉新歌评论，等用户点开再加载。
 class _CommentsView extends ConsumerStatefulWidget {
   final Track track;
-  const _CommentsView({required this.track});
+  final bool active;
+  const _CommentsView({required this.track, required this.active});
 
   @override
   ConsumerState<_CommentsView> createState() => _CommentsViewState();
@@ -1049,26 +1155,45 @@ class _CommentsView extends ConsumerStatefulWidget {
 
 class _CommentsViewState extends ConsumerState<_CommentsView> {
   Future<List<BiliComment>>? _future;
+  String? _loadedTrackId;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.active) _load();
   }
 
   @override
   void didUpdateWidget(covariant _CommentsView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.track.id != widget.track.id) _load();
+    if (oldWidget.track.id != widget.track.id) {
+      // 换了歌：旧评论作废；当前可见才立即拉新的，不可见等点开时拉。
+      _future = null;
+      _loadedTrackId = null;
+      if (widget.active) _load();
+    } else if (widget.active && _loadedTrackId != widget.track.id) {
+      _load();
+    }
   }
 
   void _load() {
-    _future = ref.read(biliSourceProvider).fetchComments(widget.track);
+    _loadedTrackId = widget.track.id;
+    setState(() {
+      _future = ref.read(biliSourceProvider).fetchComments(widget.track);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    if (_future == null) {
+      // 还没触发加载（分栏不可见）：不显示“没有评论”误导用户。
+      return const Glass(
+        borderRadius: 28,
+        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
     return Glass(
       borderRadius: 28,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -1077,6 +1202,24 @@ class _CommentsViewState extends ConsumerState<_CommentsView> {
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting) {
             return const Center(child: CircularProgressIndicator());
+          }
+          if (snap.hasError) {
+            // 区分“加载失败”和“没有评论”，失败时提供重试。
+            return Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('评论加载失败，请检查网络后重试',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: scheme.onSurfaceVariant)),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: _load,
+                    child: const Text('重试'),
+                  ),
+                ],
+              ),
+            );
           }
           final items = snap.data ?? const <BiliComment>[];
           if (items.isEmpty) {
