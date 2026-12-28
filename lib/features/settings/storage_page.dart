@@ -97,36 +97,145 @@ class _StoragePageState extends State<StoragePage> {
     return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
   }
 
+  Future<bool> _confirmClear(String title, String message) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('清理'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  /// 更新包与可能正在使用的文件不删：updates 目录、更新包文件，
+  /// 以及最近 10 分钟内修改过的文件（播放/下载缓存大概率在用）。
+  static bool _isProtectedCacheFile(File file) {
+    final segments = file.path.split(Platform.pathSeparator);
+    final name = segments.last.toLowerCase();
+    if (segments.contains('updates')) return true;
+    if (name.startsWith('shiyin-') &&
+        (name.endsWith('.apk') ||
+            name.endsWith('.zip') ||
+            name.endsWith('.part'))) {
+      return true;
+    }
+    try {
+      final modified = file.statSync().modified;
+      if (DateTime.now().difference(modified) <
+          const Duration(minutes: 10)) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   Future<void> _clearCache() async {
+    final confirmed = await _confirmClear(
+      '清理临时缓存？',
+      '将删除临时目录中的缓存文件。更新包和最近使用过的文件会被保留，'
+          '离线下载与歌单数据不受影响。',
+    );
+    if (!confirmed || !mounted) return;
+    var deletedFiles = 0;
+    var deletedBytes = 0;
+    var failed = 0;
+    var skipped = 0;
     try {
       final tmp = await getTemporaryDirectory();
       if (await tmp.exists()) {
-        await for (final e in tmp.list()) {
+        final entities = await tmp.list(recursive: true).toList();
+        // 先删文件（跳过受保护的），再自深向浅删空目录。
+        for (final e in entities.whereType<File>()) {
+          if (_isProtectedCacheFile(e)) {
+            skipped++;
+            continue;
+          }
           try {
-            await e.delete(recursive: true);
-          } catch (_) {}
+            final length = await e.length();
+            await e.delete();
+            deletedFiles++;
+            deletedBytes += length;
+          } catch (_) {
+            failed++;
+          }
+        }
+        final dirs = entities.whereType<Directory>().toList()
+          ..sort((a, b) => b.path.length.compareTo(a.path.length));
+        for (final dir in dirs) {
+          if (dir.path.split(Platform.pathSeparator).contains('updates')) {
+            continue;
+          }
+          try {
+            await dir.delete();
+          } catch (_) {
+            // 目录非空（里面有保留文件）或已被删，忽略。
+          }
         }
       }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('缓存已清理')),
-        );
-      }
-    } catch (_) {}
+    } catch (_) {
+      failed++;
+    }
+    if (mounted) {
+      final parts = <String>[
+        if (deletedFiles > 0)
+          '已清理 $deletedFiles 个文件，释放 ${_fmt(deletedBytes)}'
+        else
+          '没有可清理的缓存文件',
+        if (skipped > 0) '保留 $skipped 个更新包/在用文件',
+        if (failed > 0) '$failed 个文件删除失败',
+      ];
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(parts.join('；'))),
+      );
+    }
     await _refresh();
   }
 
   Future<void> _clearMeta() async {
+    final confirmed = await _confirmClear(
+      '清理封面与歌词缓存？',
+      '将删除已下载歌曲的本地封面与歌词文件，音频文件不受影响，'
+          '之后播放时会重新获取封面与歌词。',
+    );
+    if (!confirmed || !mounted) return;
+    var deletedFiles = 0;
+    var failed = 0;
     try {
       final base = await getApplicationSupportDirectory();
       final meta = Directory('${base.path}/downloads/meta');
-      if (await meta.exists()) await meta.delete(recursive: true);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('封面与歌词缓存已清理')),
-        );
+      if (await meta.exists()) {
+        await for (final e in meta.list()) {
+          try {
+            await e.delete(recursive: true);
+            deletedFiles++;
+          } catch (_) {
+            failed++;
+          }
+        }
       }
-    } catch (_) {}
+    } catch (_) {
+      failed++;
+    }
+    if (mounted) {
+      final parts = <String>[
+        if (deletedFiles > 0) '已清理 $deletedFiles 个封面/歌词文件' else '没有可清理的封面与歌词缓存',
+        if (failed > 0) '$failed 个删除失败',
+      ];
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(parts.join('；'))),
+      );
+    }
     await _refresh();
   }
 

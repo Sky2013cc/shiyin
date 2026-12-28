@@ -131,12 +131,23 @@ class _GlassNavBarState extends State<GlassNavBar> {
                     children: [
                       for (var i = 0; i < widget.items.length; i++)
                         Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => _onTap(i),
-                            child: _NavTile(
-                              item: widget.items[i],
+                          child: Tooltip(
+                            message: widget.items[i].label,
+                            child: Semantics(
+                              button: true,
                               selected: i == widget.index,
+                              label: widget.items[i].label,
+                              onTap: () => _onTap(i),
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _onTap(i),
+                                child: ExcludeSemantics(
+                                  child: _NavTile(
+                                    item: widget.items[i],
+                                    selected: i == widget.index,
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -293,12 +304,23 @@ class _GlassSideNavState extends State<GlassSideNav> {
                 for (var i = 0; i < widget.items.length; i++)
                   SizedBox(
                     height: _itemHeight,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _onTap(i),
-                      child: _NavTile(
-                        item: widget.items[i],
+                    child: Tooltip(
+                      message: widget.items[i].label,
+                      child: Semantics(
+                        button: true,
                         selected: i == widget.index,
+                        label: widget.items[i].label,
+                        onTap: () => _onTap(i),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _onTap(i),
+                          child: ExcludeSemantics(
+                            child: _NavTile(
+                              item: widget.items[i],
+                              selected: i == widget.index,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),

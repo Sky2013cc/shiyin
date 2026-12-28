@@ -1,9 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 
 /// Android 17 风格动态背景：由主题色（Material You）驱动的柔和流动色场。
 /// 支持跟随系统动态取色（dynamic_color），无粒子、无毛玻璃。
+///
+/// 所有实例共用同一个动画时钟（引用计数，第一个实例创建、最后一个
+/// 销毁），避免每个页面各跑一个 AnimationController；页面不可见
+/// （TickerMode 关闭或路由被盖住）时只画静态一帧，不再逐帧重绘。
 class AmbientBackground extends StatefulWidget {
   const AmbientBackground({super.key});
 
@@ -11,22 +16,48 @@ class AmbientBackground extends StatefulWidget {
   State<AmbientBackground> createState() => _AmbientBackgroundState();
 }
 
-class _AmbientBackgroundState extends State<AmbientBackground>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
+/// 共享时钟：全局只有一个 AnimationController 在转。
+class _AmbientClock {
+  static AnimationController? _controller;
+  static int _refCount = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
+  static Animation<double> acquire() {
+    _refCount++;
+    return _controller ??= AnimationController(
+      vsync: const _SharedTickerProvider(),
       duration: const Duration(seconds: 28),
     )..repeat();
   }
 
+  static void release() {
+    _refCount--;
+    if (_refCount <= 0) {
+      _refCount = 0;
+      _controller?.dispose();
+      _controller = null;
+    }
+  }
+}
+
+class _SharedTickerProvider implements TickerProvider {
+  const _SharedTickerProvider();
+
+  @override
+  Ticker createTicker(TickerCallback onTick) => Ticker(onTick);
+}
+
+class _AmbientBackgroundState extends State<AmbientBackground> {
+  late final Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _animation = _AmbientClock.acquire();
+  }
+
   @override
   void dispose() {
-    _controller.dispose();
+    _AmbientClock.release();
     super.dispose();
   }
 
@@ -36,25 +67,34 @@ class _AmbientBackgroundState extends State<AmbientBackground>
     final dark = Theme.of(context).brightness == Brightness.dark;
     final disableAnimations =
         MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final painter = _FlowPainter(
-      scheme: scheme,
-      dark: dark,
-      t: disableAnimations ? 0.0 : _controller.value,
-    );
+    // 页面不可见时不逐帧重绘：TickerMode 关闭（离屏路由）或当前
+    // 路由被新页面盖住时，只画当前相位的静态一帧。
+    final route = ModalRoute.of(context);
+    final visible = TickerMode.of(context) && (route?.isCurrent ?? true);
+    if (disableAnimations || !visible) {
+      return RepaintBoundary(
+        child: CustomPaint(
+          painter: _FlowPainter(
+            scheme: scheme,
+            dark: dark,
+            t: disableAnimations ? 0.0 : _animation.value,
+          ),
+          size: Size.infinite,
+        ),
+      );
+    }
     return RepaintBoundary(
-      child: disableAnimations
-          ? CustomPaint(painter: painter, size: Size.infinite)
-          : AnimatedBuilder(
-              animation: _controller,
-              builder: (context, _) => CustomPaint(
-                painter: _FlowPainter(
-                  scheme: scheme,
-                  dark: dark,
-                  t: _controller.value,
-                ),
-                size: Size.infinite,
-              ),
-            ),
+      child: AnimatedBuilder(
+        animation: _animation,
+        builder: (context, _) => CustomPaint(
+          painter: _FlowPainter(
+            scheme: scheme,
+            dark: dark,
+            t: _animation.value,
+          ),
+          size: Size.infinite,
+        ),
+      ),
     );
   }
 }

@@ -16,7 +16,15 @@ class DiscoverPage extends ConsumerStatefulWidget {
 }
 
 class _DiscoverPageState extends ConsumerState<DiscoverPage> with AutomaticKeepAliveClientMixin<DiscoverPage> {
+  /// 首页分区内存缓存（静态，页面重建也保留），TTL 5 分钟。
+  static List<HomeSection>? _cache;
+  static DateTime? _cacheAt;
+  static const _cacheTtl = Duration(minutes: 5);
+
   late Future<List<HomeSection>> _future;
+
+  /// 最近一次刷新失败、正在显示缓存内容。
+  bool _showingStaleCache = false;
 
   @override
   void initState() {
@@ -24,13 +32,45 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> with AutomaticKeepA
     _reload();
   }
 
-  void _reload() {
-    _future = ref.read(biliSourceProvider).homeSections();
+  bool get _cacheFresh {
+    final at = _cacheAt;
+    return _cache != null &&
+        at != null &&
+        DateTime.now().difference(at) < _cacheTtl;
+  }
+
+  /// 默认优先用未过期缓存；[force] 时（下拉刷新/点刷新）强制拉新数据。
+  /// 拉取失败时有缓存先用缓存并置 [_showingStaleCache] 提示，
+  /// 无缓存才把错误抛给 FutureBuilder 显示错误页。
+  void _reload({bool force = false}) {
+    if (!force && _cacheFresh) {
+      _showingStaleCache = false;
+      _future = Future.value(_cache);
+      return;
+    }
+    _future = () async {
+      try {
+        final sections =
+            await ref.read(biliSourceProvider).homeSections();
+        _cache = sections;
+        _cacheAt = DateTime.now();
+        _showingStaleCache = false;
+        return sections;
+      } catch (_) {
+        final cached = _cache;
+        if (cached != null) {
+          _showingStaleCache = true;
+          return cached;
+        }
+        rethrow;
+      }
+    }();
   }
 
   Future<void> _refresh() async {
-    setState(_reload);
+    setState(() => _reload(force: true));
     await _future;
+    if (mounted) setState(() {});
   }
 
   @override
@@ -45,7 +85,9 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> with AutomaticKeepA
       body: FutureBuilder<List<HomeSection>>(
         future: _future,
         builder: (context, snapshot) {
-          final sections = snapshot.data ?? const <HomeSection>[];
+          // 刷新等待期间继续显示缓存，避免内容闪空。
+          final sections =
+              snapshot.data ?? _cache ?? const <HomeSection>[];
           return RefreshIndicator(
             onRefresh: _refresh,
             child: ListView(
@@ -70,12 +112,23 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> with AutomaticKeepA
                         ],
                       ),
                     ),
-                    Glass(
-                      width: 46,
-                      height: 46,
-                      borderRadius: 23,
-                      onTap: () => setState(_reload),
-                      child: const Icon(Icons.refresh_rounded, size: 22),
+                    Tooltip(
+                      message: '刷新',
+                      child: Semantics(
+                        button: true,
+                        label: '刷新',
+                        onTap: () => setState(() => _reload(force: true)),
+                        child: Glass(
+                          width: 46,
+                          height: 46,
+                          borderRadius: 23,
+                          onTap: () =>
+                              setState(() => _reload(force: true)),
+                          child: const ExcludeSemantics(
+                            child: Icon(Icons.refresh_rounded, size: 22),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -119,8 +172,25 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> with AutomaticKeepA
                     ],
                   ),
                 ),
+                if (_showingStaleCache) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Icon(Icons.cloud_off_rounded,
+                          size: 16, color: scheme.onSurfaceVariant),
+                      const SizedBox(width: 6),
+                      Text(
+                        '刷新失败，正在显示缓存内容',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 14),
-                if (snapshot.connectionState == ConnectionState.waiting)
+                if (snapshot.connectionState == ConnectionState.waiting &&
+                    sections.isEmpty)
                   const Padding(
                     padding: EdgeInsets.only(top: 120),
                     child: Center(child: CircularProgressIndicator()),
@@ -145,7 +215,8 @@ class _DiscoverPageState extends ConsumerState<DiscoverPage> with AutomaticKeepA
                           ),
                           const SizedBox(height: 14),
                           FilledButton(
-                            onPressed: () => setState(_reload),
+                            onPressed: () =>
+                                setState(() => _reload(force: true)),
                             child: const Text('重试'),
                           ),
                         ],

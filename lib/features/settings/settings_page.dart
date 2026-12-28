@@ -620,7 +620,19 @@ class _BiliAccountCard extends ConsumerWidget {
           ),
           TextButton(
             onPressed: () async {
-              await ref.read(sessionControllerProvider.notifier).logout();
+              final notifier =
+                  ref.read(sessionControllerProvider.notifier);
+              final ok = await notifier.logout();
+              if (!ok && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      notifier.lastPersistenceError ??
+                          '退出登录失败：本地凭据未清除，重启后可能恢复登录',
+                    ),
+                  ),
+                );
+              }
             },
             child: const Text('退出'),
           ),

@@ -132,6 +132,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   final ValueNotifier<double> _pagePosition = ValueNotifier<double>(0);
   int _index = 0;
   bool _wakelockOn = false;
+  bool _wakelockDesired = false;
+  bool _wakelockApplying = false;
+  ProviderSubscription<PlaybackSettings>? _playbackSubscription;
 
   static const _pages = <Widget>[
     DiscoverPage(),
@@ -151,8 +154,14 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   void initState() {
     super.initState();
     _pageController.addListener(_onPageScroll);
+    // wakelock 是副作用，放在设置监听里处理，不在 build 中执行。
+    _playbackSubscription = ref.listenManual<PlaybackSettings>(
+      playbackSettingsProvider,
+      (_, __) => _updateWakelock(),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        _updateWakelock();
         maybeAutoCheckUpdate(context, ref);
         NativeBridge.requestNotificationPermission();
       }
@@ -161,6 +170,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   void dispose() {
+    _playbackSubscription?.close();
+    if (_wakelockOn) {
+      _wakelockOn = false;
+      WakelockPlus.disable().catchError((_) {});
+    }
     _pageController.removeListener(_onPageScroll);
     _pageController.dispose();
     _pagePosition.dispose();
@@ -192,6 +206,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     if (i != _index) {
       HapticFeedback.selectionClick();
       setState(() => _index = i);
+      _updateWakelock();
     }
     _pageController.animateToPage(
       i,
@@ -204,7 +219,10 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     return PageView(
       controller: _pageController,
       physics: const ClampingScrollPhysics(),
-      onPageChanged: (i) => setState(() => _index = i),
+      onPageChanged: (i) {
+        setState(() => _index = i);
+        _updateWakelock();
+      },
       children: [
         for (var i = 0; i < _pages.length; i++)
           _TabCard(
@@ -216,25 +234,37 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  void _applyWakelock(bool on) {
-    if (on == _wakelockOn) return;
-    _wakelockOn = on;
-    try {
-      if (on) {
-        WakelockPlus.enable();
-      } else {
-        WakelockPlus.disable();
+  /// 播放页常亮：根据当前页与设置计算期望状态，异步应用。
+  /// 失败时不更新 _wakelockOn，下一次状态变化会重试。
+  void _updateWakelock() {
+    if (!mounted) return;
+    _wakelockDesired =
+        _index == 3 && ref.read(playbackSettingsProvider).keepAwake;
+    if (_wakelockApplying || _wakelockDesired == _wakelockOn) return;
+    _wakelockApplying = true;
+    () async {
+      try {
+        while (mounted && _wakelockDesired != _wakelockOn) {
+          final target = _wakelockDesired;
+          if (target) {
+            await WakelockPlus.enable();
+          } else {
+            await WakelockPlus.disable();
+          }
+          _wakelockOn = target;
+        }
+      } catch (_) {
+        // 保持 _wakelockOn 不变，下一次 _updateWakelock 会重试。
+      } finally {
+        _wakelockApplying = false;
       }
-    } catch (_) {}
+    }();
   }
 
   @override
   Widget build(BuildContext context) {
     final player = ref.watch(playerControllerProvider);
     final track = player.currentTrack;
-    final playback = ref.watch(playbackSettingsProvider);
-    // 播放页常亮
-    _applyWakelock(_index == 3 && playback.keepAwake);
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: LayoutBuilder(
@@ -433,10 +463,12 @@ class _MiniPlayer extends ConsumerWidget {
             ),
           ),
           IconButton(
+            tooltip: playing ? '暂停' : '播放',
             icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
             onPressed: controller.togglePlay,
           ),
           IconButton(
+            tooltip: '下一首',
             icon: const Icon(Icons.skip_next_rounded),
             onPressed: () => controller.next(),
           ),
