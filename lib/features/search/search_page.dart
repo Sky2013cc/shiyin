@@ -22,14 +22,27 @@ class _SearchPageState extends ConsumerState<SearchPage> with AutomaticKeepAlive
   int _page = 1;
   String _lastQuery = '';
   String? _error;
+  // 代次令牌：每次新搜索递增，旧搜索/旧分页的慢响应回来时直接丢弃，
+  // 不污染新列表、不改新搜索的页码与 loading 状态。
+  int _searchGeneration = 0;
+
+  /// 按 track id 去重后追加（同一页内重复、与已加载重复都跳过）。
+  void _addDeduped(List<Track> result) {
+    final seen = _tracks.map((t) => t.id).toSet();
+    for (final track in result) {
+      if (seen.add(track.id)) _tracks.add(track);
+    }
+  }
 
   Future<void> _search([String? value]) async {
     final query = (value ?? _controller.text).trim();
     if (query.isEmpty) return;
+    final generation = ++_searchGeneration;
     _lastQuery = query;
     ref.read(searchHistoryControllerProvider.notifier).add(query);
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _error = null;
       _tracks.clear();
       _page = 1;
@@ -37,14 +50,14 @@ class _SearchPageState extends ConsumerState<SearchPage> with AutomaticKeepAlive
     });
     try {
       final result = await ref.read(biliSourceProvider).search(query, page: 1);
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
-        _tracks.addAll(result);
+        _addDeduped(result);
         _hasMore = result.length >= 20;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _error = error.toString();
         _loading = false;
@@ -53,20 +66,25 @@ class _SearchPageState extends ConsumerState<SearchPage> with AutomaticKeepAlive
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || !_hasMore) return;
+    if (_loading || _loadingMore || !_hasMore) return;
+    // 分页属于当前这次搜索：不递增代次，但新搜索递增后本页结果即过期。
+    final generation = _searchGeneration;
+    final query = _lastQuery;
+    final next = _page + 1;
     setState(() => _loadingMore = true);
     try {
-      final next = _page + 1;
-      final result = await ref.read(biliSourceProvider).search(_lastQuery, page: next);
-      if (!mounted) return;
+      final result = await ref.read(biliSourceProvider).search(query, page: next);
+      if (!mounted || generation != _searchGeneration) return;
       setState(() {
         _page = next;
-        _tracks.addAll(result);
+        _addDeduped(result);
+        // hasMore 按原始返回条数判断：整页都是重复项时仍可继续翻下一页。
         _hasMore = result.length >= 20;
         _loadingMore = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loadingMore = false);
+      if (!mounted || generation != _searchGeneration) return;
+      setState(() => _loadingMore = false);
     }
   }
 

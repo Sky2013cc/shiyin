@@ -82,28 +82,51 @@ class Track {
         'page': page,
         'pageTitle': pageTitle,
         'localPath': localPath,
+        if (extra.isNotEmpty) 'extra': extra,
         if (rawTitle != null) 'rawTitle': rawTitle,
         if (uploader != null) 'uploader': uploader,
       };
 
   factory Track.fromJson(Map<String, dynamic> json) => Track(
-        id: json['id'] as String? ?? '',
-        sourceId: json['sourceId'] as String? ?? 'bilibili',
-        title: json['title'] as String? ?? '',
-        artist: json['artist'] as String? ?? '',
-        coverUrl: json['coverUrl'] as String?,
-        duration: json['durationMs'] == null
+        id: _strOrNull(json['id']) ?? '',
+        sourceId: _strOrNull(json['sourceId']) ?? 'bilibili',
+        title: _strOrNull(json['title']) ?? '',
+        artist: _strOrNull(json['artist']) ?? '',
+        coverUrl: _strOrNull(json['coverUrl']),
+        duration: _intOrNull(json['durationMs']) == null
             ? null
-            : Duration(milliseconds: (json['durationMs'] as num).toInt()),
-        bvid: json['bvid'] as String?,
-        aid: (json['aid'] as num?)?.toInt(),
-        cid: (json['cid'] as num?)?.toInt(),
-        page: (json['page'] as num?)?.toInt() ?? 1,
-        pageTitle: json['pageTitle'] as String?,
-        localPath: json['localPath'] as String?,
-        rawTitle: json['rawTitle'] as String?,
-        uploader: json['uploader'] as String?,
+            : Duration(milliseconds: _intOrNull(json['durationMs'])!),
+        bvid: _strOrNull(json['bvid']),
+        aid: _intOrNull(json['aid']),
+        cid: _intOrNull(json['cid']),
+        page: _intOrNull(json['page']) ?? 1,
+        pageTitle: _strOrNull(json['pageTitle']),
+        // 旧数据没有 extra 字段时为空；只接受 String 键值，坏数据跳过。
+        extra: _extraFromJson(json['extra']),
+        localPath: _strOrNull(json['localPath']),
+        rawTitle: _strOrNull(json['rawTitle']),
+        uploader: _strOrNull(json['uploader']),
       );
+
+  static String? _strOrNull(dynamic value) =>
+      value is String ? value : (value is num ? value.toString() : null);
+
+  static int? _intOrNull(dynamic value) {
+    if (value is num) return value.toInt();
+    if (value is String) {
+      return int.tryParse(value) ?? double.tryParse(value)?.toInt();
+    }
+    return null;
+  }
+
+  static Map<String, String> _extraFromJson(dynamic value) {
+    if (value is! Map) return const {};
+    return {
+      for (final entry in value.entries)
+        if (entry.key is String && entry.value is String)
+          entry.key as String: entry.value as String,
+    };
+  }
 
   String get lyricTitle {
     if (pageTitle != null && pageTitle!.trim().isNotEmpty) {

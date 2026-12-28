@@ -7,7 +7,7 @@ import '../core/models/track.dart';
 
 /// 读取离线下载时保存的歌词：
 ///   1. track.extra['localLyric']
-///   2. 音频同目录的 meta/<id>.lrc
+///   2. 音频同目录的 `meta/<id>.lrc`
 ///   3. 与音频同名的 .lrc
 class LocalLyricsProvider implements LyricsProvider {
   @override
